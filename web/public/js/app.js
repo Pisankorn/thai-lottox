@@ -1,163 +1,426 @@
 import { getDocument, listDraws, onUser, signIn, signOutUser, writeDraws, LOCAL } from "./data.js";
 
+/* ============================ helpers ============================ */
 const $app = document.getElementById("app");
 const WD = ["", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"];
-const SCOPES = ["all", ...[1, 2, 3, 4, 5, 6, 7].map((i) => `wd${i}`)];
+const SCOPES = ["all", 1, 2, 3, 4, 5, 6, 7].map((x) => (x === "all" ? "all" : `wd${x}`));
 const scopeLabel = (s) => (s === "all" ? "ทุกวัน" : `วัน${WD[+s.slice(2)]}`);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const pct = (x, d = 2) => (x == null ? "-" : (x * 100).toFixed(d) + "%");
-const fixed = (x, d = 2) => (x == null ? "-" : Number(x).toFixed(d));
-const thDate = (iso) => new Date(iso + "T00:00:00+07:00").toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
-const wilson = (k, n, z = 1.96) => { if (!n) return [0, 1]; const p = k / n, d = 1 + z * z / n, c = (p + z * z / (2 * n)) / d, h = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d; return [Math.max(0, c - h), Math.min(1, c + h)]; };
-const sampleWarn = (a) => (a?.flags?.lowSample ? `<div class="warn">ตัวอย่างน้อย (${a.nDraws} งวด) ข้อสรุปไม่น่าเชื่อถือ</div>` : a?.flags?.sparseCells ? `<div class="warn">ค่าคาดหวังต่อเลข ≈ ${fixed(a.expected)} ครั้ง (น้อยกว่า 5) ความต่างของความถี่ส่วนใหญ่เป็นความผันผวนแบบสุ่ม</div>` : "");
-const missing = (what) => `<div class="card">ยังไม่มีข้อมูล ${esc(what)} — รัน pipeline แล้ว publish ก่อน (ดู README)</div>`;
-const metricSelect = (id, metrics, sel, only) => `<label>ชนิดเลข<select id="${id}">${Object.entries(metrics).filter(([k]) => !only || only(k)).map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+const pct = (x, d = 2) => (x == null || Number.isNaN(x) ? "-" : (x * 100).toFixed(d) + "%");
+const fixed = (x, d = 2) => (x == null || Number.isNaN(+x) ? "-" : Number(x).toFixed(d));
+const thDate = (iso) => (iso ? new Date(iso + "T00:00:00+07:00").toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" }) : "-");
+const thYear = (iso) => (iso ? new Date(iso + "T00:00:00+07:00").getFullYear() + 543 : "-");
+const wilson = (k, n, z = 1.96) => {
+  if (!n) return [0, 1];
+  const p = k / n, d = 1 + (z * z) / n, c = (p + (z * z) / (2 * n)) / d;
+  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+};
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
-async function metricsMap() { return (await getDocument("analyses", "overview"))?.metrics ?? {}; }
+const I = {
+  home: '<path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/>',
+  cal: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/>',
+  cmp: '<path d="M4 20V10M10 20V4M16 20v-7M22 20V8"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 17l.8 2.2L22 20l-2.2.8L19 23l-.8-2.2L16 20l2.2-.8z"/>',
+  flask: '<path d="M9 3h6M10 3v6l-5.5 9.5A2 2 0 006.2 21h11.6a2 2 0 001.7-2.5L14 9V3"/><path d="M7.5 15h9"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>',
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  dl: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  moon: '<path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/>',
+};
+const svg = (k, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
 
-// ---------- pages ----------
+const NAV = [
+  ["", "ภาพรวม", "home"], ["weekday", "ตามวัน", "cal"], ["compare", "เปรียบเทียบ", "cmp"],
+  ["predict", "เชิงทดลอง", "spark"], ["backtest", "Backtest", "chart"], ["history", "ผลย้อนหลัง", "list"], ["admin", "ผู้ดูแล", "shield"],
+];
+document.getElementById("nav").innerHTML = NAV.map(([p, t, i]) => `<a href="#/${p}" data-p="${p}">${svg(i)}<span>${t}</span></a>`).join("");
+
+/* ---------- แอปบนมือถือ: แถบเมนูล่าง + แผ่นเมนูเพิ่มเติม ---------- */
+const TITLES = { "": "Thai LottoX", weekday: "สถิติตามวัน", compare: "เปรียบเทียบเลข", predict: "อันดับเชิงทดลอง", backtest: "Backtest", history: "ผลย้อนหลัง", admin: "ผู้ดูแลระบบ" };
+const TABS = [["", "หน้าแรก", "home"], ["weekday", "ตามวัน", "cal"], ["predict", "ทดลอง", "spark"], ["history", "ย้อนหลัง", "list"]];
+const MORE = ["compare", "backtest", "admin"];
+const $tab = document.getElementById("tabbar"), $sheet = document.getElementById("sheet"), $sheetBg = document.getElementById("sheetBg");
+if ($tab) $tab.innerHTML = TABS.map(([p, t, i]) => `<a href="#/${p}" data-p="${p}">${svg(i)}<span>${t}</span></a>`).join("") +
+  `<button type="button" id="moreBtn" aria-haspopup="dialog">${svg("more")}<span>เพิ่มเติม</span></button>`;
+
+let deferredInstall = null;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+function openSheet() {
+  if (!$sheet) return;
+  const item = (href, icon, t, meta) => `<a href="${href}"><span class="ic">${svg(icon)}</span><span>${t}<span class="meta">${meta}</span></span></a>`;
+  const canInstall = !isStandalone() && (deferredInstall || isIOS);
+  $sheet.innerHTML = `<div class="grab"></div><h3>เมนู</h3>
+    ${item("#/compare", "cmp", "เปรียบเทียบเลข", "ดูเลขที่สนใจเทียบกับการสุ่ม")}
+    ${item("#/backtest", "chart", "ผลทดสอบย้อนหลัง", "วิธีต่าง ๆ ดีกว่าการสุ่มไหม")}
+    ${item("#/admin", "shield", "ผู้ดูแลระบบ", "สำหรับผู้ดูแลเท่านั้น")}
+    <h3>การตั้งค่า</h3>
+    <button type="button" class="row" id="sheetTheme"><span class="ic">${svg("moon")}</span><span>สลับโหมดสว่าง/มืด</span></button>
+    ${canInstall ? `<button type="button" class="row" id="sheetInstall"><span class="ic">${svg("dl")}</span><span>ติดตั้งแอปลงหน้าโฮม<span class="meta">${deferredInstall ? "เปิดได้จากไอคอนเหมือนแอปทั่วไป" : "แตะปุ่มแชร์ แล้วเลือก “เพิ่มไปยังหน้าจอโฮม”"}</span></span></button>` : ""}`;
+  $sheet.hidden = false; $sheetBg.hidden = false;
+  document.body.style.overflow = "hidden";
+}
+function closeSheet() {
+  if (!$sheet || $sheet.hidden) return;
+  $sheet.hidden = true; $sheetBg.hidden = true; document.body.style.overflow = "";
+}
+document.getElementById("moreBtn")?.addEventListener("click", openSheet);
+$sheetBg?.addEventListener("click", closeSheet);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
+$sheet?.addEventListener("click", async (e) => {
+  if (e.target.closest("a")) { closeSheet(); return; }
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.id === "sheetTheme") { toggleTheme(); closeSheet(); }
+  if (b.id === "sheetInstall") { closeSheet(); await doInstall(); }
+});
+
+/* ---------- ติดตั้งลงหน้าโฮม (PWA) ---------- */
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; showInstallCard(); });
+window.addEventListener("appinstalled", () => { deferredInstall = null; hideInstallCard(); });
+async function doInstall() {
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    try { await deferredInstall.userChoice; } catch (e) { /* ignore */ }
+    deferredInstall = null; hideInstallCard();
+  } else if (isIOS) {
+    alert("บน iPhone/iPad: เปิดด้วย Safari แล้วแตะปุ่มแชร์ (สี่เหลี่ยมมีลูกศรขึ้น) จากนั้นเลือก “เพิ่มไปยังหน้าจอโฮม”");
+  }
+}
+function installDismissed() { try { return localStorage.getItem("installDismissed") === "1"; } catch (e) { return false; } }
+function hideInstallCard() { const el = document.getElementById("install"); if (el) { el.hidden = true; el.innerHTML = ""; } }
+function showInstallCard() {
+  const el = document.getElementById("install");
+  if (!el || isStandalone() || installDismissed() || currentPath() !== "") return hideInstallCard();
+  if (!deferredInstall && !isIOS) return hideInstallCard();
+  el.innerHTML = `<div class="install-card"><img src="icons/icon-192.png" alt="">
+    <div class="t"><b>ติดตั้ง LottoX บนหน้าโฮม</b>${deferredInstall ? "เปิดได้เร็วเหมือนแอป เต็มจอ ไม่มีแถบเบราว์เซอร์" : "แตะปุ่มแชร์ใน Safari แล้วเลือก “เพิ่มไปยังหน้าจอโฮม”"}</div>
+    ${deferredInstall ? '<button type="button" class="btn" id="installBtn" style="width:auto;min-height:40px;padding:8px 14px">ติดตั้ง</button>' : ""}
+    <button type="button" class="x" id="installX" aria-label="ปิด">×</button></div>`;
+  el.hidden = false;
+  document.getElementById("installBtn")?.addEventListener("click", doInstall);
+  document.getElementById("installX")?.addEventListener("click", () => { try { localStorage.setItem("installDismissed", "1"); } catch (e) {} hideInstallCard(); });
+}
+if ("serviceWorker" in navigator && !LOCAL) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e)));
+}
+
+const skeleton = '<div class="skel" style="height:220px"></div><div class="skel"></div><div class="skel"></div>';
+const missing = (what) => `<div class="card"><h3>ยังไม่มีข้อมูล</h3><p class="muted">ไม่พบข้อมูล “${esc(what)}” ใน Firestore — รัน pipeline แล้ว publish ก่อน (ดู README)</p></div>`;
+const head = (title, sub, right = "") => `<div class="page-head"><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</div>${right}</div>`;
+const mDate = (iso) => {
+  const d = new Date(iso + "T00:00:00+07:00");
+  return `<span class="date"><b>${d.getDate()}</b><small>${d.toLocaleDateString("th-TH", { month: "short" })} ${String(d.getFullYear() + 543).slice(2)}</small></span>`;
+};
+const mRow = (iso, wd, first, b2, f3, l3) => `<li>${mDate(iso)}<div class="body"><div class="first">${esc(first)}</div>
+  <div class="sub3">หน้า ${esc((f3 || []).join(" ") || "-")} · ท้าย ${esc((l3 || []).join(" ") || "-")}${wd ? ` · วัน${WD[wd] ?? ""}` : ""}</div></div>
+  <div class="b2"><small>ท้าย 2</small><span class="pill-num">${esc(b2)}</span></div></li>`;
+const metricsMap = async () => (await getDocument("analyses", "overview"))?.metrics ?? {};
+const metricSelect = (metrics, sel, only) =>
+  `<label class="field">ชนิดเลข<select id="m">${Object.entries(metrics).filter(([k]) => !only || only(k)).map(([k, v]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+
+const sampleNotice = (a) =>
+  a?.flags?.lowSample ? `<div class="alert">ตัวอย่างน้อย (${a.nDraws} งวด) ข้อสรุปไม่น่าเชื่อถือ</div>`
+    : a?.flags?.sparseCells ? `<div class="alert info">ค่าคาดหวังต่อเลข ≈ ${fixed(a.expected)} ครั้ง (น้อยกว่า 5) — ความต่างของความถี่ส่วนใหญ่เป็นความผันผวนแบบสุ่ม</div>` : "";
+
+// แถบช่วงความเชื่อมั่น: จุด = ค่าที่สังเกต, แถบ = CI 95%, เส้นประทอง = ค่าคาดหวังถ้าสุ่ม
+function ciPlot(lo, hi, val, base, max, sig = false) {
+  const p = (x) => (clamp01(x / max) * 100).toFixed(2);
+  return `<div class="ci" role="img" aria-label="ค่า ${pct(val)} ช่วง ${pct(lo)}–${pct(hi)} ค่าคาดหวังถ้าสุ่ม ${pct(base)}"><div class="track"></div>
+    <div class="range" style="left:${p(lo)}%;width:${(p(hi) - p(lo)).toFixed(2)}%"></div>
+    <div class="base" style="left:${p(base)}%"></div><div class="dot${sig ? " sig" : ""}" style="left:${p(val)}%"></div></div>`;
+}
+
+/* ============================ pages ============================ */
 async function pageOverview() {
-  const o = await getDocument("analyses", "overview");
+  const [o, p] = await Promise.all([getDocument("analyses", "overview"), getDocument("predictions", "latest")]);
   if (!o) return missing("ภาพรวม");
-  document.getElementById("updated").textContent = o.generatedAt ? new Date(o.generatedAt).toLocaleString("th-TH") : "-";
-  const rows = o.recent.map((r) => `<tr><td>${thDate(r.dateStr)}</td><td>วัน${WD[r.weekday]}</td><td class="mono">${esc(r.first)}</td><td class="mono">${esc(r.bottom2)}</td><td class="mono">${esc((r.front3 || []).join(" "))}</td><td class="mono">${esc((r.last3 || []).join(" "))}</td></tr>`).join("");
-  const wd = Object.entries(o.weekdayDraws).filter(([, n]) => n > 0).map(([d, n]) => `<tr><td>วัน${WD[d]}</td><td class="num">${n}</td></tr>`).join("");
-  return `<div class="card"><h2>ขอบเขตข้อมูล</h2><p>${o.nDraws} งวด ตั้งแต่ ${thDate(o.dateFrom)} ถึง ${thDate(o.dateTo)}</p></div>
-  <div class="card"><h2>5 งวดล่าสุด</h2><table><tr><th>งวด</th><th>วัน</th><th>รางวัลที่ 1</th><th>2 ตัวล่าง</th><th>หน้า 3</th><th>ท้าย 3</th></tr>${rows}</table></div>
-  <div class="card"><h2>จำนวนงวดแยกตามวันในสัปดาห์</h2><table><tr><th>วัน</th><th class="num">งวด</th></tr>${wd}</table>
-  <p class="muted">สลากออกวันที่ 1 และ 16 (มีข้อยกเว้นบางงวด) จำนวนงวดต่อวันในสัปดาห์จึงน้อย ระวังการตีความ</p></div>`;
+  const upd = document.getElementById("updated");
+  if (upd) upd.textContent = o.generatedAt ? new Date(o.generatedAt).toLocaleString("th-TH") : "-";
+  const r = o.recent?.[0];
+  const noEvidence = p?.backtestConclusion === "no_evidence_better_than_random";
+
+  const hero = r ? `<section class="hero"><div class="hero-grid">
+    <div>
+      <div class="eyebrow">ผลล่าสุด</div>
+      <h1>สลากกินแบ่งรัฐบาล งวด ${thDate(r.dateStr)} <span class="sub">· วัน${WD[r.weekday] ?? ""}</span></h1>
+      <div class="sub">รางวัลที่ 1</div>
+      <div class="digits" aria-label="รางวัลที่ 1 ${esc(r.first)}">${String(r.first).split("").map((d) => `<div class="digit">${esc(d)}</div>`).join("")}</div>
+      <div class="prize-row">
+        <div class="prize"><small>เลขหน้า 3 ตัว</small><b>${esc((r.front3 || []).join("  "))}</b></div>
+        <div class="prize"><small>เลขท้าย 3 ตัว</small><b>${esc((r.last3 || []).join("  "))}</b></div>
+        <div class="prize"><small>เลขท้าย 2 ตัว</small><b>${esc(r.bottom2)}</b></div>
+      </div>
+    </div>
+    <aside class="hero-side">
+      <div class="eyebrow">งวดถัดไป</div>
+      ${p ? `<div class="big">${thDate(p.targetDate)}</div>
+      <p>${p.targetDateEstimated === false ? '<span class="badge gold">กำหนดวันแล้ว</span>' : '<span class="badge">วันโดยประมาณ</span>'}</p>
+      <p>อันดับเชิงทดลองสำหรับงวดนี้พร้อมดูแล้ว</p>
+      <p><a href="#/predict" style="color:#f3d48a;font-weight:600">ดูหน้าเชิงทดลอง →</a></p>` : '<p>ยังไม่มีข้อมูลงวดถัดไป</p>'}
+    </aside></div></section>` : "";
+
+  const kpis = `<div class="kpis">
+    <div class="card kpi"><div class="eyebrow">งวดในฐานข้อมูล</div><div class="v">${o.nDraws}<small>งวด</small></div></div>
+    <div class="card kpi"><div class="eyebrow">ช่วงข้อมูล</div><div class="v">${thYear(o.dateFrom)}–${thYear(o.dateTo)}<small>พ.ศ.</small></div></div>
+    <div class="card kpi"><div class="eyebrow">สรุป Backtest ล่าสุด</div><div class="v" style="margin-top:8px">${noEvidence ? '<span class="badge warn" style="font-size:.9rem;padding:4px 14px">ไม่ต่างจากการสุ่ม</span>' : p ? '<span class="badge info" style="font-size:.9rem;padding:4px 14px">ดูรายละเอียด</span>' : "-"}</div>
+    <a class="faint" href="#/backtest" style="display:inline-block;margin-top:6px">ดูผลทดสอบ →</a></div></div>`;
+
+  const rows = (o.recent || []).map((x) => `<tr><td>${thDate(x.dateStr)}</td><td>${WD[x.weekday] ?? ""}</td><td><span class="pill-num gold">${esc(x.first)}</span></td><td><span class="pill-num">${esc(x.bottom2)}</span></td><td class="mono">${esc((x.front3 || []).join(" "))}</td><td class="mono">${esc((x.last3 || []).join(" "))}</td></tr>`).join("");
+  const wdv = Object.entries(o.weekdayDraws || {}).map(([d, n]) => [+d, n]);
+  const maxN = Math.max(1, ...wdv.map(([, n]) => n));
+  const bars = wdv.map(([d, n]) => `<div class="vbar"><b>${n}</b><div class="col${n ? "" : " zero"}" style="height:${Math.max(3, Math.round((n / maxN) * 104))}px"></div><span>${WD[d]}</span></div>`).join("");
+
+  return `${hero}${kpis}
+  <div class="grid-2 wide" style="margin-top:16px;align-items:start">
+    <div class="card"><div class="card-head"><h3>5 งวดล่าสุด</h3><a class="faint" href="#/history">ดูทั้งหมด →</a></div>
+      <div class="table-wrap d-only"><table><thead><tr><th>งวด</th><th>วัน</th><th>รางวัลที่ 1</th><th>ท้าย 2</th><th>หน้า 3</th><th>ท้าย 3</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <ul class="m-list m-only">${(o.recent || []).map((x) => mRow(x.dateStr, x.weekday, x.first, x.bottom2, x.front3, x.last3)).join("")}</ul></div>
+    <div class="card"><div class="card-head"><h3>จำนวนงวดแยกตามวันในสัปดาห์</h3></div><div class="vbars">${bars}</div>
+      <p class="muted" style="margin-top:10px">สลากออกวันที่ 1 และ 16 (มีข้อยกเว้นบางงวด) จึงมีงวดต่อวันในสัปดาห์น้อย ระวังการตีความสถิติรายวัน</p></div>
+  </div>`;
 }
 
-function heat(a) {
-  if (a.type === "digits" || Object.keys(a.counts).length !== 100) return "";
+function heatHtml(a) {
+  const keys = Object.keys(a.counts);
+  if (a.type === "digits") {
+    return `<div class="tiles">${keys.sort().map((k) => `<div class="tile"><b>${esc(k)}</b><span>${a.counts[k]} งวด</span></div>`).join("")}</div>`;
+  }
+  if (keys.length !== 100) return `<p class="muted">เลข ${keys.length.toLocaleString("th-TH")} แบบ มีตัวอย่างน้อยเกินกว่าจะแสดงเป็นตาราง — ดูอันดับด้านล่าง</p>`;
   const max = Math.max(1, ...Object.values(a.counts));
-  return `<div class="grid" role="img" aria-label="ตารางความถี่ 00-99">${Object.entries(a.counts).sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([k, c]) => `<div class="cell" title="${k}: ${c} ครั้ง" style="opacity:${0.35 + 0.65 * c / max}">${k}<br>${c}</div>`).join("")}</div>`;
+  const cells = Object.entries(a.counts).sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([k, c]) => {
+    const t = c / max;
+    return c === 0 ? `<div class="cell zero" title="${k}: ไม่เคยออก"><b>${k}</b><i>0</i></div>`
+      : `<div class="cell${t > 0.55 ? " hi" : ""}" style="background:rgba(var(--heat),${(0.14 + 0.82 * t).toFixed(2)})" title="${k}: ${c} ครั้ง"><b>${k}</b><i>${c}</i></div>`;
+  }).join("");
+  return `<div class="heat" role="img" aria-label="ตารางความถี่เลข 00 ถึง 99">${cells}</div>
+    <div class="legend"><span>น้อย</span><span class="ramp"></span><span>มาก (สูงสุด ${max} ครั้ง)</span></div>`;
 }
+
+const rankList = (title, arr, valFn, barFn, gold = false) => {
+  const max = Math.max(1, ...arr.map(barFn));
+  return `<div class="card flat"><h3 style="margin-bottom:8px">${title}</h3><ul class="rank">${arr.map((x) =>
+    `<li><span class="k">${esc(x.key)}</span><span class="bar${gold ? " gold" : ""}"><i style="width:${Math.max(2, (barFn(x) / max) * 100)}%"></i></span><span class="v">${valFn(x)}</span></li>`).join("")}</ul></div>`;
+};
 
 async function pageWeekday(q) {
   const metrics = await metricsMap();
   const metric = q.get("m") || "bottom2", scope = q.get("s") || "all";
   const a = await getDocument("analyses", `${metric}__${scope}`);
-  const list = (t, arr, f) => `<div><h3>${t}</h3><table>${arr.map((x) => `<tr><td class="mono">${esc(x.key)}</td><td class="num">${f(x)}</td></tr>`).join("")}</table></div>`;
-  const body = !a ? missing(`${metric}/${scope}`) : `${sampleWarn(a)}
-   <div class="card"><p>${esc(a.label)} · ${scopeLabel(scope)} · <b>${a.nDraws}</b> งวด (${a.dateFrom ? thDate(a.dateFrom) : "-"} – ${a.dateTo ? thDate(a.dateTo) : "-"}) · ค่าคาดหวังต่อเลขถ้าสุ่ม ≈ <b>${fixed(a.expected)}</b></p>
-   ${a.chi2 ? `<p class="muted">ทดสอบความสม่ำเสมอ (χ²) p ≈ ${fixed(a.chi2.p, 3)} ${a.chi2.valid ? "" : "<span class='badge'>ใช้ไม่ได้: ค่าคาดหวังต่ำ</span>"}</p>` : ""}
-   ${heat(a)}
-   <div class="row" style="align-items:start;margin-top:12px">${list("ออกบ่อยสุด (เลขเด่น)", a.topFreq, (x) => x.count + " ครั้ง")}${list("ออกน้อยสุด", a.bottomFreq, (x) => x.count + " ครั้ง")}${list("ไม่ออกนานสุด (เลขดับ)", a.longestGap, (x) => x.gap + " งวด")}</div>
-   <p class="muted">เป็นสถิติเชิงพรรณนา ไม่ได้บอกว่างวดหน้าจะออกอะไร</p></div>`;
-  return `<div class="card row">${metricSelect("m", metrics, metric)}<label>วัน<select id="s">${SCOPES.map((s) => `<option value="${s}" ${s === scope ? "selected" : ""}>${scopeLabel(s)}</option>`).join("")}</select></label></div>${body}`;
+  const chips = `<div class="chips scroll" role="group" aria-label="เลือกวัน">${SCOPES.map((s) => `<button type="button" class="chip${s === scope ? " on" : ""}" data-s="${s}" aria-pressed="${s === scope}">${scopeLabel(s)}</button>`).join("")}</div>`;
+  const controls = `<div class="card"><div class="controls">${metricSelect(metrics, metric)}<div class="field">วันออกรางวัล${chips}</div></div></div>`;
+  if (!a) return head("สถิติตามวัน", "ความถี่ของเลขแยกตามวันในสัปดาห์") + controls + missing(`${metric}/${scope}`);
+  const gapVal = (x) => (x.gap >= a.nDraws ? "ไม่เคยออก" : `${x.gap} งวด`);
+  const stats = `<div class="chips" style="margin-bottom:12px"><span class="badge info">${esc(scopeLabel(scope))}</span><span class="badge">${a.nDraws} งวด</span><span class="badge">${thDate(a.dateFrom)} – ${thDate(a.dateTo)}</span><span class="badge gold">คาดถ้าสุ่ม ≈ ${fixed(a.expected)} ครั้ง/เลข</span>${a.chi2 ? `<span class="badge${a.chi2.valid ? "" : " warn"}" title="ทดสอบความสม่ำเสมอของการกระจาย">χ² p ≈ ${fixed(a.chi2.p, 3)}${a.chi2.valid ? "" : " (ใช้ไม่ได้: ค่าคาดหวังต่ำ)"}</span>` : ""}</div>`;
+  return head("สถิติตามวัน", "ความถี่ของเลขแยกตามวันในสัปดาห์ — เชิงพรรณนา ไม่ใช่การพยากรณ์") + controls +
+    `<div class="stack" style="margin-top:16px">${sampleNotice(a)}
+    <div class="card"><div class="card-head"><h3>${esc(a.label)}</h3></div>${stats}${heatHtml(a)}</div>
+    <div class="grid-3">${rankList("ออกบ่อยสุด (เลขเด่น)", a.topFreq, (x) => `${x.count} ครั้ง`, (x) => x.count)}
+      ${rankList("ออกน้อยสุด", a.bottomFreq, (x) => `${x.count} ครั้ง`, (x) => x.count)}
+      ${rankList("ไม่ออกนานสุด (เลขดับ)", a.longestGap, gapVal, (x) => x.gap, true)}</div>
+    <p class="muted">เป็นสถิติเชิงพรรณนา ไม่ได้บอกว่างวดหน้าจะออกเลขอะไร · ถ้าเลขหลายตัวมีค่าเท่ากัน ลำดับที่แสดงเรียงตามตัวเลข</p></div>`;
 }
 
 async function pageCompare(q) {
   const metrics = await metricsMap();
-  const metric = q.get("m") || "bottom2", nums = (q.get("n") || "").split(/[\s,]+/).filter(Boolean).slice(0, 5);
-  let table = "";
-  if (nums.length) {
-    const docs = await Promise.all(SCOPES.map((s) => getDocument("analyses", `${metric}__${s}`)));
-    table = nums.map((n) => `<div class="card"><h3 class="mono">${esc(n)}</h3><table><tr><th>ขอบเขต</th><th class="num">ออก</th><th class="num">จาก (งวด)</th><th class="num">สัดส่วน</th><th class="num">ช่วงเชื่อมั่น 95%</th><th class="num">คาดถ้าสุ่ม</th></tr>
-    ${docs.map((a, i) => { if (!a || a.counts[n] === undefined) return `<tr><td>${scopeLabel(SCOPES[i])}</td><td colspan="5" class="muted">${a ? "รูปแบบเลขไม่ตรงกับชนิดที่เลือก" : "ไม่มีข้อมูล"}</td></tr>`;
+  const metric = q.get("m") || "bottom2";
+  const nums = (q.get("n") || "").split(/[\s,]+/).filter(Boolean).slice(0, 5);
+  const controls = `<div class="card"><div class="controls">${metricSelect(metrics, metric)}
+    <label class="field" style="flex:1 1 240px">เลข (คั่นด้วยเว้นวรรคหรือคอมมา สูงสุด 5 ตัว)<input id="n" value="${esc(nums.join(" "))}" placeholder="เช่น 07 48 91" inputmode="numeric" autocomplete="off"></label>
+    <button type="button" class="btn" id="go">เปรียบเทียบ</button></div></div>`;
+  if (!nums.length) return head("เปรียบเทียบเลข", "ดูสัดส่วนที่เคยออก เทียบกับค่าที่คาดถ้าสุ่ม") + controls + `<div class="card" style="margin-top:16px"><p class="muted">ใส่เลขที่ต้องการเปรียบเทียบ แล้วกด “เปรียบเทียบ”</p></div>`;
+  const docs = await Promise.all(SCOPES.map((s) => getDocument("analyses", `${metric}__${s}`)));
+  const cards = nums.map((n) => {
+    const rows = docs.map((a, i) => {
+      if (!a) return null;
+      if (a.counts[n] === undefined) return { s: SCOPES[i], bad: true };
       const k = a.counts[n], tot = a.type === "digits" ? a.nDraws : a.nObservations, [lo, hi] = wilson(k, tot);
-      return `<tr><td>${scopeLabel(SCOPES[i])}</td><td class="num">${k}</td><td class="num">${a.nDraws}</td><td class="num">${pct(k / tot)}</td><td class="num">${pct(lo)} – ${pct(hi)}</td><td class="num">${pct(a.expected / tot)}</td></tr>`; }).join("")}</table></div>`).join("") +
-      `<p class="muted">ถ้าช่วงเชื่อมั่นครอบค่าที่คาดถ้าสุ่ม แปลว่าไม่มีหลักฐานว่าต่างจากการสุ่ม (และการดูหลายเลข/หลายวันพร้อมกันทำให้เจอ "ความต่าง" โดยบังเอิญได้ง่าย)</p>`;
-  }
-  return `<div class="card row">${metricSelect("m", metrics, metric)}<label>เลข (คั่นด้วยเว้นวรรค/คอมมา สูงสุด 5)<input id="n" value="${esc(nums.join(" "))}" placeholder="เช่น 07 48 91" inputmode="numeric"></label><button type="button" id="go">เปรียบเทียบ</button></div>${table}`;
+      return { s: SCOPES[i], k, n: a.nDraws, val: k / tot, lo, hi, base: a.expected / tot };
+    }).filter(Boolean);
+    const max = Math.max(0.0001, ...rows.filter((r) => !r.bad).map((r) => Math.max(r.hi, r.base))) * 1.05;
+    const body = rows.map((r) => r.bad ? `<tr><td>${scopeLabel(r.s)}</td><td colspan="5" class="muted">รูปแบบเลขไม่ตรงกับชนิดที่เลือก</td></tr>`
+      : `<tr><td>${scopeLabel(r.s)}</td><td class="num">${r.k}/${r.n}</td><td class="num"><b>${pct(r.val)}</b></td><td>${ciPlot(r.lo, r.hi, r.val, r.base, max)}</td><td class="num">${pct(r.base)}</td></tr>`).join("");
+    return `<div class="card"><div class="card-head"><h3><span class="pill-num gold" style="font-size:1.1rem">${esc(n)}</span></h3></div>
+      <div class="table-wrap"><table><thead><tr><th>ขอบเขต</th><th class="num">ออก/งวด</th><th class="num">สัดส่วน</th><th>ช่วงเชื่อมั่น 95%</th><th class="num">คาดถ้าสุ่ม</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  }).join("");
+  return head("เปรียบเทียบเลข", "ดูสัดส่วนที่เคยออก เทียบกับค่าที่คาดถ้าสุ่ม") + controls +
+    `<div class="stack" style="margin-top:16px">${cards}
+    <div class="alert info"><b>วิธีอ่าน:</b> จุด = สัดส่วนที่เคยออก · แถบ = ช่วงเชื่อมั่น 95% · เส้นประทอง = ค่าที่คาดถ้าสุ่ม ถ้าเส้นประอยู่ในแถบ แปลว่าไม่มีหลักฐานว่าต่างจากการสุ่ม (และการดูหลายเลข/หลายวันพร้อมกันทำให้เจอ “ความต่าง” โดยบังเอิญได้ง่าย)</div></div>`;
 }
 
+const STRAT = {
+  freq: ["ความถี่สะสม", "เลขที่เคยออกบ่อยสุดตลอดประวัติ"],
+  ewma: ["ถ่วงน้ำหนักงวดล่าสุด", "ให้น้ำหนักงวดใหม่มากกว่างวดเก่า"],
+  gap: ["ไม่ออกนานสุด", "เลขที่ห่างจากการออกครั้งล่าสุดนานสุด"],
+  random_control: ["สุ่ม (ตัวควบคุม)", ""],
+};
+
 async function pagePredict() {
-  const [p, run] = await Promise.all([getDocument("predictions", "latest"), getDocument("model_runs", "latest")]);
-  if (!p) return missing("การคาดการณ์");
-  const metrics = await metricsMap();
-  const names = { freq: "ความถี่สะสม", ewma: "ถ่วงน้ำหนักงวดล่าสุด", gap: "ไม่ออกนานสุด" };
+  const [p, run, metrics] = await Promise.all([getDocument("predictions", "latest"), getDocument("model_runs", "latest"), metricsMap()]);
+  if (!p) return head("เชิงทดลอง", "") + missing("การคาดการณ์");
   const cards = Object.entries(p.rankings).map(([m, by]) => {
     const r = run?.results?.find((x) => x.metric === m);
-    return `<div class="card"><h3>${esc(metrics[m] ?? m)}</h3><div class="row" style="align-items:start">${Object.entries(by).map(([s, arr]) => {
+    const digits = Object.values(by)[0]?.[0]?.num?.length ?? 2;
+    const base = 1 / Math.pow(10, digits);
+    const cols = Object.entries(by).map(([s, arr]) => {
       const st = r?.strategies?.[s];
-      return `<div><b>${names[s]}</b>${s === "gap" ? "<div class=\"muted\">\u0e08\u0e33\u0e19\u0e27\u0e19\u0e07\u0e27\u0e14\u0e17\u0e35\u0e48\u0e44\u0e21\u0e48\u0e2d\u0e2d\u0e01\u0e15\u0e48\u0e2d\u0e40\u0e19\u0e37\u0e48\u0e2d\u0e07 (\u0e40\u0e23\u0e35\u0e22\u0e07\u0e15\u0e32\u0e21\u0e25\u0e33\u0e14\u0e31\u0e1a\u0e40\u0e25\u0e02\u0e40\u0e21\u0e37\u0e48\u0e2d\u0e04\u0e48\u0e32\u0e40\u0e17\u0e48\u0e32\u0e01\u0e31\u0e19)</div>" : `<div class="muted">\u0e2a\u0e31\u0e14\u0e2a\u0e48\u0e27\u0e19\u0e17\u0e35\u0e48\u0e40\u0e04\u0e22\u0e2d\u0e2d\u0e01 (\u0e10\u0e32\u0e19\u0e2a\u0e38\u0e48\u0e21 ${pct(1 / Math.pow(10, arr[0].num.length), 2)})</div>`}<div class="muted">Backtest โดน ${st ? pct(st.hitRate, 1) : "-"} (สุ่ม ${st ? pct(st.expected, 1) : "-"}) ${st?.significant ? "" : "<span class='badge'>ไม่ต่างจากสุ่ม</span>"}</div>
-      <table>${arr.map((x) => `<tr><td class="mono">${esc(x.num)}</td><td class="num muted">${s === "gap" ? (x.score >= (r?.nSeq ?? Infinity) ? "\u0e44\u0e21\u0e48\u0e40\u0e04\u0e22\u0e2d\u0e2d\u0e01\u0e40\u0e25\u0e22" : x.score + " \u0e07\u0e27\u0e14") : pct(x.score, 3)}</td></tr>`).join("")}</table></div>`; }).join("")}</div></div>`;
+      const balls = arr.map((x) => {
+        const never = s === "gap" && x.score >= (r?.nSeq ?? Infinity);
+        const small = s === "gap" ? (never ? "ไม่เคยออก" : `${x.score} งวด`) : pct(x.score, 2);
+        return `<div class="nball${never ? " never" : ""}"><b>${esc(x.num)}</b><small>${small}</small></div>`;
+      }).join("");
+      return `<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h3>${STRAT[s]?.[0] ?? s}</h3>${st?.significant ? '<span class="badge ok">ผ่านเกณฑ์</span>' : '<span class="badge warn">ไม่ต่างจากสุ่ม</span>'}</div>
+        <p class="faint">${s === "gap" ? "จำนวนงวดที่ไม่ออกต่อเนื่อง (เรียงตามลำดับเลขเมื่อค่าเท่ากัน)" : `สัดส่วนที่เคยออก (ฐานสุ่ม ${pct(base, 2)})`}</p>
+        <div class="nums">${balls}</div>
+        <p class="faint">Backtest โดน ${st ? pct(st.hitRate, 1) : "-"} · สุ่ม ${st ? pct(st.expected, 1) : "-"}</p></div>`;
+    }).join("");
+    return `<div class="card"><div class="card-head"><h3>${esc(metrics[m] ?? m)}</h3><span class="badge">${p.k} เลขต่อวิธี</span></div><div class="grid-3" style="gap:22px">${cols}</div></div>`;
   }).join("");
-  return `<div class="card"><h2>\u0e40\u0e0a\u0e34\u0e07\u0e17\u0e14\u0e25\u0e2d\u0e07 \u00b7 \u0e07\u0e27\u0e14${p.targetDateEstimated === false ? "" : "\u0e1b\u0e23\u0e30\u0e21\u0e32\u0e13"} ${thDate(p.targetDate)}</h2><div class="warn">${esc(p.disclaimer)}</div>
-   <p><b>ผล backtest ล่าสุด:</b> ${esc(p.backtestText)}</p><p class="muted">อันดับด้านล่างคือ "เลขที่ถูกจัดอันดับสูงตามกฎของแต่ละวิธี" ไม่ใช่เลขที่มีโอกาสสูงกว่าเลขอื่น${p.targetDateEstimated === false ? "" : " \u00b7 \u0e27\u0e31\u0e19\u0e07\u0e27\u0e14\u0e40\u0e1b\u0e47\u0e19\u0e04\u0e48\u0e32\u0e1b\u0e23\u0e30\u0e21\u0e32\u0e13 (GLO \u0e2d\u0e32\u0e08\u0e40\u0e25\u0e37\u0e48\u0e2d\u0e19)"}</p></div>${cards}`;
+  const noEv = p.backtestConclusion === "no_evidence_better_than_random";
+  return head("อันดับเชิงทดลอง", `สำหรับงวด ${thDate(p.targetDate)} ${p.targetDateEstimated === false ? "" : '<span class="badge">วันโดยประมาณ (GLO อาจเลื่อน)</span>'}`, '<span class="badge gold">เชิงทดลอง</span>') +
+    `<div class="stack"><div class="banner neutral"><div class="ico">${svg("flask")}</div><div><h3>${noEv ? "ไม่มีหลักฐานว่าวิธีใดดีกว่าการสุ่ม" : "ผล backtest ล่าสุด"}</h3>
+      <p class="muted" style="margin-top:4px">${esc(p.backtestText)}</p><p class="muted">${esc(p.disclaimer)}</p>
+      <p class="muted">ตัวเลขด้านล่างคือ “อันดับตามกฎของแต่ละวิธี” ไม่ใช่เลขที่มีโอกาสสูงกว่าเลขอื่น</p></div></div>${cards}</div>`;
 }
 
 async function pageBacktest() {
   const r = await getDocument("model_runs", "latest");
-  if (!r) return missing("ผล backtest");
-  const rows = r.results.map((x) => x.skipped ? `<tr><td colspan="8">${esc(x.label)}: ${esc(x.skipped)}</td></tr>` :
-    Object.entries(x.strategies).map(([s, v]) => `<tr><td>${esc(x.metric)}</td><td>${s === "random_control" ? "สุ่ม (ตัวควบคุม)" : s}</td><td class="num">${v.nTests}</td><td class="num">${v.hits}</td><td class="num">${pct(v.hitRate, 2)}</td><td class="num">${pct(v.expected, 2)}</td><td class="num">${pct(v.ci95[0], 1)}–${pct(v.ci95[1], 1)}</td><td class="num">${fixed(v.pValue, 3)}</td><td class="num">${v.meanLogLoss ? fixed(v.meanLogLoss, 3) + " / " + fixed(v.uniformLogLoss, 3) : "-"}</td></tr>`).join("")).join("");
-  return `<div class="card"><h2>Walk-forward backtest</h2><p><b>สรุป:</b> ${esc(r.conclusionText)}</p>
-  <p class="muted">ข้อมูล ${r.dataRange.nDraws} งวด (${thDate(r.dataRange.from)} – ${thDate(r.dataRange.to)}) · เลือก ${r.config.k} เลข/งวด · เริ่มทดสอบหลังฝึก ${r.config.min_train} งวด · เกณฑ์ p ปรับ Bonferroni = ${r.config.alphaCorrected.toFixed(4)} · รัน ${esc(r.runId)}</p>
-  <div style="overflow-x:auto"><table><tr><th>ชนิด</th><th>กลยุทธ์</th><th class="num">ทดสอบ</th><th class="num">โดน</th><th class="num">อัตราโดน</th><th class="num">สุ่มคาด</th><th class="num">CI 95%</th><th class="num">p (≥สุ่ม)</th><th class="num">log-loss / ฐาน</th></tr>${rows}</table></div>
-  <p class="muted">log-loss ที่ต่ำกว่าค่าฐาน (สุ่มสม่ำเสมอ) = ประมาณความน่าจะเป็นได้ดีกว่า · p เดี่ยวๆ ที่ &lt;0.05 เกิดขึ้นได้ในข้อมูลสุ่มเมื่อทดสอบหลายครั้ง จึงใช้เกณฑ์ที่ปรับแล้ว</p></div>`;
+  if (!r) return head("Backtest", "") + missing("ผล backtest");
+  const noEv = r.conclusion === "no_evidence_better_than_random";
+  const banner = `<div class="banner ${noEv ? "neutral" : ""}"><div class="ico">${svg(noEv ? "info" : "chart")}</div><div><h3>${noEv ? "ไม่มีหลักฐานว่าดีกว่าการสุ่ม" : "ผลสรุป"}</h3><p class="muted" style="margin-top:4px">${esc(r.conclusionText)}</p>
+    <div class="chips" style="margin-top:10px"><span class="badge">${r.dataRange.nDraws} งวด</span><span class="badge">${thDate(r.dataRange.from)} – ${thDate(r.dataRange.to)}</span><span class="badge">เลือก ${r.config.k} เลข/งวด</span><span class="badge">ฝึก ${r.config.min_train} งวดแรก</span><span class="badge" title="Bonferroni">เกณฑ์ p = ${r.config.alphaCorrected.toFixed(4)}</span></div></div></div>`;
+  const cards = r.results.map((x) => {
+    if (x.skipped) return `<div class="card"><h3>${esc(x.label)}</h3><p class="muted">${esc(x.skipped)}</p></div>`;
+    const sv = Object.entries(x.strategies);
+    const max = Math.max(0.0001, ...sv.map(([, v]) => Math.max(v.ci95[1], v.expected))) * 1.05;
+    const rows = sv.map(([s, v]) => `<tr><td><b>${STRAT[s]?.[0] ?? s}</b></td><td>${ciPlot(v.ci95[0], v.ci95[1], v.hitRate, v.expected, max, v.significant)}</td>
+      <td class="num">${v.hits}/${v.nTests}</td><td class="num"><b>${pct(v.hitRate, 1)}</b></td><td class="num">${fixed(v.pValue, 3)}</td>
+      <td>${s === "random_control" ? '<span class="badge">ตัวควบคุม</span>' : v.significant ? '<span class="badge ok">ผ่านเกณฑ์</span>' : '<span class="badge warn">ไม่ต่างจากสุ่ม</span>'}</td></tr>`).join("");
+    const ll = sv.filter(([, v]) => v.meanLogLoss).map(([s, v]) => `<tr><td>${STRAT[s]?.[0] ?? s}</td><td class="num">${fixed(v.meanLogLoss, 3)}</td><td class="num">${fixed(v.uniformLogLoss, 3)}</td></tr>`).join("");
+    return `<div class="card"><div class="card-head"><h3>${esc(x.label)}</h3><span class="badge gold">สุ่มคาด ${pct(sv[0][1].expected, 1)}</span></div>
+      <div class="table-wrap"><table class="bt"><thead><tr><th>วิธี</th><th>อัตราโดน เทียบสุ่ม</th><th class="num">โดน/ทดสอบ</th><th class="num">อัตราโดน</th><th class="num">p (≥สุ่ม)</th><th>สถานะ</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${ll ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer">log-loss (ต่ำกว่าฐาน = ประมาณความน่าจะเป็นได้ดีกว่าการเดาเท่ากันทุกเลข)</summary><table style="margin-top:6px"><thead><tr><th>วิธี</th><th class="num">log-loss</th><th class="num">ฐาน (สม่ำเสมอ)</th></tr></thead><tbody>${ll}</tbody></table></details>` : ""}</div>`;
+  }).join("");
+  return head("ผลทดสอบย้อนหลัง (Walk-forward Backtest)", "เทียบแต่ละวิธีกับการสุ่ม โดยใช้เฉพาะข้อมูลก่อนงวดที่ทดสอบ") +
+    `<div class="stack">${banner}${cards}<div class="alert info"><b>วิธีอ่าน:</b> จุด = อัตราโดน · แถบ = ช่วงเชื่อมั่น 95% · เส้นประทอง = ค่าที่คาดถ้าสุ่ม · ค่า p เดี่ยว ๆ ที่ &lt; 0.05 เกิดในข้อมูลสุ่มได้เมื่อทดสอบหลายครั้ง จึงใช้เกณฑ์ที่ปรับแล้ว (Bonferroni)</div></div>`;
 }
 
-let histState = { items: [], next: null };
-async function pageHistory(q, more) {
-  if (!more) histState = { items: [], next: null };
-  const r = await listDraws(20, more ? histState.next : null);
-  histState = { items: [...histState.items, ...r.items], next: r.next };
-  const rows = histState.items.map((d) => `<tr><td>${thDate(d.dateStr)}</td><td class="mono">${esc(d.prizes?.FIRST?.[0])}</td><td class="mono">${esc(d.prizes?.TWO?.[0])}</td><td class="mono">${esc((d.prizes?.THREE_FIRST || []).join(" "))}</td><td class="mono">${esc((d.prizes?.THREE_LAST || []).join(" "))}</td></tr>`).join("");
-  return `<div class="card"><h2>ผลย้อนหลัง</h2><table><tr><th>งวด</th><th>รางวัลที่ 1</th><th>2 ตัวล่าง</th><th>หน้า 3</th><th>ท้าย 3</th></tr>${rows}</table>${histState.next ? '<p><button type="button" id="more" class="sec">โหลดเพิ่ม</button></p>' : ""}</div>`;
+let hist = { items: [], next: null };
+async function pageHistory(more = false) {
+  if (!more) hist = { items: [], next: null };
+  const r = await listDraws(20, more ? hist.next : null);
+  hist = { items: [...hist.items, ...r.items], next: r.next };
+  const rows = hist.items.map((d) => `<tr><td>${thDate(d.dateStr)}</td><td>${WD[d.weekday] ?? ""}</td><td><span class="pill-num gold">${esc(d.prizes?.FIRST?.[0])}</span></td><td><span class="pill-num">${esc(d.prizes?.TWO?.[0])}</span></td><td class="mono">${esc((d.prizes?.THREE_FIRST || []).join(" "))}</td><td class="mono">${esc((d.prizes?.THREE_LAST || []).join(" "))}</td></tr>`).join("");
+  return head("ผลย้อนหลัง", `แสดงแล้ว ${hist.items.length} งวด (ใหม่ → เก่า)`) +
+    `<div class="card"><div class="table-wrap d-only"><table><thead><tr><th>งวด</th><th>วัน</th><th>รางวัลที่ 1</th><th>ท้าย 2</th><th>หน้า 3</th><th>ท้าย 3</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <ul class="m-list m-only">${hist.items.map((d) => mRow(d.dateStr, d.weekday, d.prizes?.FIRST?.[0], d.prizes?.TWO?.[0], d.prizes?.THREE_FIRST, d.prizes?.THREE_LAST)).join("")}</ul>
+    ${hist.next ? '<div style="text-align:center;margin-top:14px"><button type="button" class="btn ghost" id="more">โหลดเพิ่ม</button></div>' : ""}</div>`;
 }
 
+/* ---- admin ---- */
+let authSub = false, authState = null, adminSrc = null;
+const currentPath = () => location.hash.replace(/^#\/?/, "").split("?")[0];
+function adminHtml() {
+  const src = adminSrc;
+  const info = src ? `<div class="chips" style="margin:8px 0"><span class="badge info">${esc(src.name)}</span><span class="badge">${src.rowCount} งวด</span><span class="badge">งวดล่าสุด ${esc(src.lastDrawDate)}</span><span class="badge ${src.status === "ok" ? "ok" : "warn"}">${esc(src.status)}</span></div>` : '<p class="muted">ยังไม่มีข้อมูลสถานะแหล่งข้อมูล</p>';
+  const { u, admin } = authState;
+  const body = !u ? `${info}<button type="button" class="btn" id="login">เข้าสู่ระบบด้วย Google</button>`
+    : !admin ? `<p>${esc(u.email)} ไม่มีสิทธิ์ผู้ดูแล</p><button type="button" class="btn ghost" id="logout">ออกจากระบบ</button>`
+      : `<p>${esc(u.email)} <span class="badge ok">ผู้ดูแล</span></p>${info}
+        <h3 style="margin-top:14px">นำเข้า CSV (สำรอง)</h3>
+        <p class="muted">คอลัมน์: date,first,bottom2,front3,last3 (front3/last3 คั่นด้วยเว้นวรรค) · เลขต้องเป็นข้อความ เก็บศูนย์นำหน้า · หลังนำเข้าต้องรัน pipeline เพื่ออัปเดตสถิติ</p>
+        <input type="file" id="csv" accept=".csv"><p id="msg" class="muted"></p>
+        <button type="button" class="btn ghost" id="logout">ออกจากระบบ</button>`;
+  return head("ผู้ดูแลระบบ", "จัดการข้อมูลและสิทธิ์") + `<div class="card">${body}</div>`;
+}
 async function pageAdmin() {
-  if (LOCAL) return `<div class="card">โหมดพรีวิว (?local) ไม่รองรับหน้าผู้ดูแล</div>`;
-  $app.innerHTML = '<div class="card">กำลังตรวจสถานะล็อกอิน…</div>';
-  const src = await getDocument("data_sources", "draws_archive").catch(() => null);
-  return new Promise((resolve) => onUser((u, admin) => {
-    const info = src ? `<p>แหล่งข้อมูล: ${esc(src.name)} · ${src.rowCount} งวด · งวดล่าสุด ${esc(src.lastDrawDate)} · สถานะ ${esc(src.status)}</p>` : "<p class='muted'>ยังไม่มีข้อมูลสถานะแหล่งข้อมูล</p>";
-    const html = !u ? `<div class="card"><h2>ผู้ดูแล</h2>${info}<button type="button" id="login">เข้าสู่ระบบด้วย Google</button></div>`
-      : !admin ? `<div class="card"><h2>ผู้ดูแล</h2><p>${esc(u.email)} ไม่มีสิทธิ์ผู้ดูแล</p><button type="button" id="logout" class="sec">ออกจากระบบ</button></div>`
-      : `<div class="card"><h2>ผู้ดูแล</h2><p>${esc(u.email)}</p>${info}
-         <h3>นำเข้า CSV (สำรอง)</h3><p class="muted">คอลัมน์: date,first,bottom2,front3,last3 (front3/last3 คั่นด้วยเว้นวรรค) · เลขต้องเป็นข้อความ เก็บศูนย์นำหน้า · หลังนำเข้า ต้องรัน pipeline เพื่ออัปเดตสถิติ</p>
-         <input type="file" id="csv" accept=".csv"><p id="msg" class="muted"></p><button type="button" id="logout" class="sec">ออกจากระบบ</button></div>`;
-    $app.innerHTML = html; bindAdmin(); resolve(null);
-  }));
+  if (LOCAL) return head("ผู้ดูแลระบบ", "") + '<div class="card">โหมดพรีวิว (?local) ไม่รองรับหน้าผู้ดูแล</div>';
+  adminSrc = await getDocument("data_sources", "draws_archive").catch(() => null);
+  if (!authSub) {
+    authSub = true;
+    onUser((u, admin) => { authState = { u, admin }; if (currentPath() === "admin") $app.innerHTML = adminHtml(); }).catch((e) => console.error(e));
+  }
+  return authState ? adminHtml() : head("ผู้ดูแลระบบ", "") + '<div class="skel"></div>';
 }
-function bindAdmin() {
-  document.getElementById("login")?.addEventListener("click", () => signIn());
-  document.getElementById("logout")?.addEventListener("click", () => signOutUser());
-  document.getElementById("csv")?.addEventListener("change", async (e) => {
-    const msg = document.getElementById("msg");
-    try {
-      const lines = (await e.target.files[0].text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
-      const head = lines.shift().split(",").map((x) => x.trim());
-      const docs = lines.filter(Boolean).map((l) => {
-        const c = Object.fromEntries(l.split(",").map((v, i) => [head[i], v.trim()]));
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date)) throw new Error("วันที่ต้องเป็น YYYY-MM-DD: " + c.date);
-        if (!/^\d{6}$/.test(c.first) || !/^\d{2}$/.test(c.bottom2)) throw new Error("รูปแบบเลขไม่ถูกต้อง: " + c.date);
-        const f3 = (c.front3 || "").split(/\s+/).filter(Boolean), l3 = (c.last3 || "").split(/\s+/).filter(Boolean);
-        if ([...f3, ...l3].some((x) => !/^\d{3}$/.test(x))) throw new Error("เลข 3 ตัวไม่ถูกต้อง: " + c.date);
-        const wd = new Date(c.date + "T00:00:00Z").getUTCDay() || 7;
-        return { id: c.date, dateStr: c.date, weekday: wd, rulesEra: c.date < "2015-09-01" ? "pre2015-09" : "post2015-09",
-          prizes: { FIRST: [c.first], TWO: [c.bottom2], THREE_FIRST: f3, THREE_LAST: l3 },
-          derived: { top3: c.first.slice(-3), top2: c.first.slice(-2), bottom2: c.bottom2 }, source: { sourceId: "manual_csv" }, schemaVersion: 1 };
-      });
-      msg.textContent = `กำลังเขียน ${docs.length} งวด…`; await writeDraws(docs); msg.textContent = `นำเข้าสำเร็จ ${docs.length} งวด`;
-    } catch (err) { msg.textContent = "ผิดพลาด: " + err.message; }
-  });
+async function importCsv(file, msg) {
+  try {
+    const lines = (await file.text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+    const hd = lines.shift().split(",").map((x) => x.trim());
+    const docs = lines.filter(Boolean).map((l) => {
+      const c = Object.fromEntries(l.split(",").map((v, i) => [hd[i], v.trim()]));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date)) throw new Error("วันที่ต้องเป็น YYYY-MM-DD: " + c.date);
+      if (!/^\d{6}$/.test(c.first) || !/^\d{2}$/.test(c.bottom2)) throw new Error("รูปแบบเลขไม่ถูกต้อง: " + c.date);
+      const f3 = (c.front3 || "").split(/\s+/).filter(Boolean), l3 = (c.last3 || "").split(/\s+/).filter(Boolean);
+      if ([...f3, ...l3].some((x) => !/^\d{3}$/.test(x))) throw new Error("เลข 3 ตัวไม่ถูกต้อง: " + c.date);
+      const wd = new Date(c.date + "T00:00:00Z").getUTCDay() || 7;
+      return { id: c.date, dateStr: c.date, weekday: wd, rulesEra: c.date < "2015-09-01" ? "pre2015-09" : "post2015-09",
+        prizes: { FIRST: [c.first], TWO: [c.bottom2], THREE_FIRST: f3, THREE_LAST: l3 },
+        derived: { top3: c.first.slice(-3), top2: c.first.slice(-2), bottom2: c.bottom2 }, source: { sourceId: "manual_csv" }, schemaVersion: 1 };
+    });
+    msg.textContent = `กำลังเขียน ${docs.length} งวด…`;
+    await writeDraws(docs);
+    msg.textContent = `นำเข้าสำเร็จ ${docs.length} งวด`;
+  } catch (err) { msg.textContent = "ผิดพลาด: " + err.message; }
 }
 
-// ---------- router ----------
-const routes = { "": pageOverview, weekday: pageWeekday, compare: pageCompare, predict: pagePredict, backtest: pageBacktest, history: pageHistory, admin: pageAdmin };
+/* ============================ router ============================ */
+const routes = { "": pageOverview, weekday: pageWeekday, compare: pageCompare, predict: pagePredict, backtest: pageBacktest, history: () => pageHistory(false), admin: pageAdmin };
+let lastPath = null, token = 0;
 async function render() {
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
   const q = new URLSearchParams(qs || "");
-  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === `#/${path}`));
-  const fn = routes[path] ?? pageOverview;
+  document.querySelectorAll("#nav a").forEach((a) => {
+    const on = a.dataset.p === path;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("#tabbar a").forEach((a) => a.classList.toggle("on", a.dataset.p === path));
+  document.getElementById("moreBtn")?.classList.toggle("on", MORE.includes(path));
+  const mt = document.getElementById("mtitle"); if (mt) mt.textContent = TITLES[path] ?? "Thai LottoX";
+  closeSheet();
+  showInstallCard();
+  const my = ++token;
+  if (path !== lastPath) { $app.innerHTML = skeleton; window.scrollTo?.(0, 0); }
+  lastPath = path;
   try {
-    const html = await fn(q);
-    if (html != null) $app.innerHTML = html;
+    const html = await (routes[path] ?? pageOverview)(q);
+    if (my === token && html != null) $app.innerHTML = html;
   } catch (e) {
     console.error(e);
-    $app.innerHTML = `<div class="card bad">โหลดข้อมูลไม่สำเร็จ: ${esc(e.message)}<br><span class="muted">ตรวจ firebase-config.js, Security Rules และว่าสร้าง database แล้วหรือยัง</span></div>`;
-    return;
+    if (my === token) $app.innerHTML = `<div class="card"><div class="alert err"><b>โหลดข้อมูลไม่สำเร็จ:</b> ${esc(e.message)}</div><p class="muted">ตรวจ firebase-config.js, Security Rules และว่าสร้าง database แล้วหรือยัง</p></div>`;
   }
-  const go = (extra) => { const p = new URLSearchParams(location.hash.split("?")[1] || ""); Object.entries(extra).forEach(([k, v]) => v ? p.set(k, v) : p.delete(k)); location.hash = `#/${path}?${p}`; };
-  document.getElementById("m")?.addEventListener("change", (e) => go({ m: e.target.value }));
-  document.getElementById("s")?.addEventListener("change", (e) => go({ s: e.target.value }));
-  document.getElementById("go")?.addEventListener("click", () => go({ n: document.getElementById("n").value.trim().replace(/\s+/g, ",") }));
-  const bindMore = () => document.getElementById("more")?.addEventListener("click", async () => { $app.innerHTML = await pageHistory(q, true); bindMore(); });
-  bindMore();
 }
+const go = (extra) => {
+  const p = new URLSearchParams(location.hash.split("?")[1] || "");
+  Object.entries(extra).forEach(([k, v]) => (v ? p.set(k, v) : p.delete(k)));
+  const s = p.toString();
+  location.hash = `#/${currentPath()}${s ? "?" + s : ""}`;
+};
+
+$app.addEventListener("change", (e) => {
+  if (e.target.id === "m") go({ m: e.target.value });
+  if (e.target.id === "csv" && e.target.files?.[0]) importCsv(e.target.files[0], document.getElementById("msg"));
+});
+$app.addEventListener("click", async (e) => {
+  const t = e.target.closest?.("button,[data-s]");
+  if (!t) return;
+  if (t.dataset.s) go({ s: t.dataset.s });
+  else if (t.id === "go") go({ n: document.getElementById("n").value.trim().replace(/\s+/g, ",") });
+  else if (t.id === "more") { t.disabled = true; $app.innerHTML = await pageHistory(true); }
+  else if (t.id === "login") signIn().catch((err) => alert(err.message));
+  else if (t.id === "logout") signOutUser();
+});
+$app.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "n") document.getElementById("go").click(); });
+function toggleTheme() {
+  const r = document.documentElement, t = r.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  r.setAttribute("data-theme", t);
+  try { localStorage.setItem("theme", t); } catch (e) { /* ignore */ }
+}
+document.getElementById("theme")?.addEventListener("click", toggleTheme);
 window.addEventListener("hashchange", render);
 render();

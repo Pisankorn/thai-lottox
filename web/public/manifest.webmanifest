@@ -1,0 +1,22 @@
+{
+  "name": "Thai LottoX – วิเคราะห์สถิติสลาก",
+  "short_name": "LottoX",
+  "description": "สถิติผลสลากกินแบ่งรัฐบาลย้อนหลัง พร้อมผล backtest เทียบการสุ่ม เพื่อการศึกษา",
+  "id": "/",
+  "start_url": "/#/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "lang": "th",
+  "background_color": "#0f1f55",
+  "theme_color": "#1d3a8a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "เชิงทดลอง", "url": "/#/predict", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "ผลย้อนหลัง", "url": "/#/history", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
