@@ -1,0 +1,6 @@
+sa.json
+*.key.json
+out/
+web/public/local/
+__pycache__/
+.firebase/

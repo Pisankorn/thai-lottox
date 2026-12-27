@@ -1,0 +1,25 @@
+{
+  "_note": "นิยามเลขที่ใช้ในระบบ — คำว่า 'เลขเด่น/เลขดับ/เลขวิ่ง' เป็นภาษานิยม ไม่ใช่หมวดรางวัลทางการ แก้ไขนิยามได้ที่ไฟล์นี้",
+  "nextDrawDate": "2027-01-02",
+  "metrics": {
+    "bottom2": { "type": "number", "label": "2 ตัวล่าง (รางวัลเลขท้าย 2 ตัว)", "source": "TWO", "digits": 2 },
+    "top2":    { "type": "number", "label": "2 ตัวบน (2 ตัวท้ายของรางวัลที่ 1)", "source": "FIRST", "digits": 2 },
+    "top3":    { "type": "number", "label": "3 ตัวบน (3 ตัวท้ายของรางวัลที่ 1)", "source": "FIRST", "digits": 3 },
+    "front3":  { "type": "number", "label": "เลขหน้า 3 ตัว (รางวัลทางการ 2 รางวัล)", "source": "THREE_FIRST", "digits": 3 },
+    "last3":   { "type": "number", "label": "เลขท้าย 3 ตัว (รางวัลทางการ 2 รางวัล)", "source": "THREE_LAST", "digits": 3 },
+    "run_top3":    { "type": "digits", "label": "เลขวิ่งบน (หลักที่ปรากฏใน 3 ตัวบน)", "source": "FIRST", "digits": 3 },
+    "run_bottom2": { "type": "digits", "label": "เลขวิ่งล่าง (หลักที่ปรากฏใน 2 ตัวล่าง)", "source": "TWO", "digits": 2 }
+  },
+  "hotCold": {
+    "_note": "เลขเด่น = ความถี่สะสมสูงสุด, เลขดับ = ไม่ออกมานานที่สุด (นับเป็นจำนวนงวด) — เป็นนิยามเชิงพรรณนา ไม่ได้ทำนาย",
+    "top_n": 10
+  },
+  "backtest": {
+    "metrics": ["bottom2", "top2", "top3"],
+    "k": 10,
+    "min_train": 100,
+    "ewma_half_life": 60,
+    "alpha": 0.05,
+    "random_seed": 42
+  }
+}

@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function isAdmin() { return request.auth != null && request.auth.token.admin == true; }
+
+    match /draws/{id}        { allow read: if true; allow write: if isAdmin(); }
+    match /analyses/{id}     { allow read: if true; allow write: if isAdmin(); }
+    match /predictions/{id}  { allow read: if true; allow write: if isAdmin(); }
+    match /model_runs/{id}   { allow read: if true; allow write: if isAdmin(); }
+    match /data_sources/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /{other=**}        { allow read, write: if false; }
+  }
+}
