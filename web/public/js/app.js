@@ -371,6 +371,162 @@ async function importCsv(file, msg) {
 
 
 /* ============================ เลขเด่นหลายสำนัก ============================ */
+/* ---------- สรุปเลขประจำงวด (เชิงทดลอง) v2: แสดงเลขที่เลือก เหตุผล และคะแนน ---------- */
+function picksCard(valid) {
+  const groupKey = (r) => r.group || r.url;
+  const G = new Set(valid.map(groupKey)).size;
+
+  // เลข -> Map(กลุ่มแหล่งข้อมูล -> ชื่อผู้เผยแพร่)
+  const votes = (field) => {
+    const m = new Map();
+    for (const row of valid) {
+      for (const n of new Set(row[field] || [])) {
+        if (!m.has(n)) m.set(n, new Map());
+        m.get(n).set(groupKey(row), row.publisher || "-");
+      }
+    }
+    return m;
+  };
+  const dv = votes("digits"), pv = votes("pairs");
+  const cnt = (m, n) => (m.has(n) ? m.get(n).size : 0);
+  // ชื่อผู้เผยแพร่ พร้อมจำนวนกลุ่มถ้าซ้ำ เช่น "Postjung ×2, Thaiger"
+  const who = (m, n) => {
+    if (!m.has(n)) return [];
+    const c = new Map();
+    for (const name of m.get(n).values()) c.set(name, (c.get(name) || 0) + 1);
+    return [...c].map(([name, k]) => (k > 1 ? `${name} ×${k}` : name));
+  };
+  const byScore = (a, b) => b.s - a.s || a.n.localeCompare(b.n);
+
+  const runScore = (n) => cnt(dv, n);
+  const pairScore = (n) => cnt(pv, n) + cnt(dv, n[0]) + cnt(dv, n[1]);
+
+  const runAll = [...dv.keys()].map((n) => ({ n, s: runScore(n) })).sort(byScore);
+  const pairAll = [...pv.keys()].map((n) => ({ n, s: pairScore(n) })).sort(byScore);
+
+  const run = runAll.slice(0, 2).map((x, i) => ({ ...x, tag: `เลขวิ่ง อันดับ ${i + 1}`, max: G, kind: "run" }));
+
+  const two = [];
+  if (pairAll[0]) {
+    const first = pairAll[0];
+    two.push({ ...first, tag: "เลข 2 ตัว อันดับ 1", max: G * 3, kind: "pair" });
+    const rev = first.n[1] + first.n[0];
+    if (rev !== first.n) two.push({ n: rev, s: pairScore(rev), tag: `เลขกลับของ ${first.n}`, max: G * 3, kind: "pair", reverse: true });
+    else if (pairAll[1]) two.push({ ...pairAll[1], tag: "เลข 2 ตัว อันดับ 2", max: G * 3, kind: "pair" });
+  }
+
+  const line = (label, m, n, scoreCount) => {
+    const names = who(m, n);
+    return `<li><span class="sx-pk-l">${label}</span><span class="sx-pk-w">${
+      names.length ? esc(names.join(", ")) : "ไม่มีแหล่งข้อมูลระบุ"
+    }</span><b>+${scoreCount}</b></li>`;
+  };
+
+  const why = (x) => {
+    if (x.kind === "run") return line(`เลข ${esc(x.n)} ถูกกล่าวถึงโดย ${cnt(dv, x.n)} กลุ่ม`, dv, x.n, cnt(dv, x.n));
+    const direct = cnt(pv, x.n);
+    const rows = [
+      line(`ระบุเลข ${esc(x.n)} ตรง ๆ ${direct} กลุ่ม`, pv, x.n, direct),
+      line(`เลขวิ่ง ${esc(x.n[0])} (${cnt(dv, x.n[0])} กลุ่ม)`, dv, x.n[0], cnt(dv, x.n[0])),
+      line(`เลขวิ่ง ${esc(x.n[1])} (${cnt(dv, x.n[1])} กลุ่ม)`, dv, x.n[1], cnt(dv, x.n[1])),
+    ];
+    return rows.join("");
+  };
+
+  const tieNote = (x, all) => {
+    const others = all.filter((y) => y.s === x.s && y.n !== x.n).length;
+    return others > 0
+      ? `<p class="sx-pk-tie">คะแนนเท่ากับเลขอื่นอีก ${others} ตัว จึงเรียงจากเลขน้อยไปมาก (เป็นเพียงกติกาตัดสิน ไม่ใช่ความเหนือกว่า)</p>`
+      : "";
+  };
+
+  const item = (x, all) => {
+    const pct = x.max > 0 ? Math.min(100, Math.round((x.s / x.max) * 100)) : 0;
+    return `<div class="sx-pk">
+      <div class="sx-pk-top">
+        <b class="sx-pk-num">${esc(x.n)}</b>
+        <div class="sx-pk-meta"><small>${esc(x.tag)}</small><strong>คะแนน ${x.s} / ${x.max}</strong></div>
+      </div>
+      <div class="sx-pk-bar" role="img" aria-label="คะแนน ${x.s} จาก ${x.max}"><i style="width:${pct}%"></i></div>
+      <ul class="sx-pk-why">${why(x)}</ul>
+      ${x.reverse ? '<p class="sx-pk-tie">เลือกเลขกลับเพราะต้องการอย่างละ 2 ตัว คะแนนคำนวณด้วยสูตรเดียวกัน ไม่ได้แปลว่าเลขกลับมีโอกาสมากกว่า</p>' : ""}
+      ${tieNote(x, x.kind === "run" ? runAll : pairAll)}
+    </div>`;
+  };
+
+  const section = (title, list, all) => `<div class="sx-pick-sec"><h4>${title}</h4>${
+    list.length ? `<div class="sx-pk-list">${list.map((x) => item(x, all)).join("")}</div>` : '<p class="sx-none">ยังไม่มีข้อมูลพอ</p>'
+  }</div>`;
+
+  const top5 = (all) => (all.length ? all.slice(0, 5).map((x) => `<span class="sx-pk-chip">${esc(x.n)} <em>${x.s}</em></span>`).join("") : "-");
+
+  return `<section class="card sx-pick">
+    <div class="sx-pick-head"><h3>สรุปเลขประจำงวด</h3><span class="sx-badge">เชิงทดลอง</span></div>
+    <p class="sx-pick-sub">จากทั้งหมด ${G} กลุ่มแหล่งข้อมูล · แต่ละกลุ่มให้เสียงต่อเลขได้ไม่เกิน 1 ครั้ง</p>
+    ${section("เลขวิ่ง 2 ตัว", run, runAll)}
+    ${section("เลข 2 ตัว 2 ตัวเลือก", two, pairAll)}
+    <p class="sx-pick-3">เลข 3 ตัว: แหล่งข้อมูลที่รวบรวมไม่ได้ระบุเลข 3 ตัว จึงไม่สร้างขึ้นเอง</p>
+    <details><summary>ดูอันดับ 5 อันดับแรกและวิธีคำนวณ</summary>
+      <p class="sx-pick-d"><strong>เลขวิ่ง:</strong> ${top5(runAll)}</p>
+      <p class="sx-pick-d"><strong>เลข 2 ตัว:</strong> ${top5(pairAll)}</p>
+      <p class="sx-pick-d">คะแนนเลขวิ่ง = จำนวนกลุ่มแหล่งข้อมูลที่พูดถึงเลขนั้น (สูงสุด ${G}) · คะแนนเลข 2 ตัว = จำนวนกลุ่มที่ระบุเลขคู่นั้นตรง ๆ + คะแนนเลขวิ่งของแต่ละหลัก (สูงสุด ${G * 3}) · แผ่นรวมเดียวกันนับเป็น 1 กลุ่ม · ข้อมูลยังไม่แยกบน/ล่าง จึงไม่แสดงแยก</p>
+    </details>
+    <p class="sx-pick-warn">เป็นการสรุปความเห็นจากสำนักต่าง ๆ ไม่ใช่การคาดการณ์ ยังไม่เคยผ่านการทดสอบย้อนหลังว่าดีกว่าการสุ่ม สลากเป็นการสุ่ม เลขที่ได้คะแนนสูงไม่ได้มีโอกาสถูกรางวัลมากกว่าเลขอื่น ซื้อเท่าที่เสียได้</p>
+  </section>`;
+}
+
+
+/* Experimental pick selector. Uses only explicitly labeled top/bottom source data. */
+function playOptionsCard(valid) {
+  const fields = [
+    ['top3','3 ตัวบน',3], ['top2','2 ตัวบน',2], ['bottom2','2 ตัวล่าง',2]
+  ];
+  const sections = fields.map(([field,title,len]) => {
+    const map = new Map();
+    for (const row of valid) for (const n of new Set(row[field] || [])) {
+      if (!new RegExp(`^\\d{${len}}$`).test(String(n))) continue;
+      if (!map.has(n)) map.set(n,new Set());
+      map.get(n).add(row.group || row.url);
+    }
+    const ranked=[...map].map(([n,g])=>({n,count:g.size})).sort((a,b)=>b.count-a.count||a.n.localeCompare(b.n)).slice(0,2);
+    return `<section class="card" style="padding:16px"><h3>${title}</h3>${ranked.length ? ranked.map(x=>`<label style="display:flex;align-items:center;gap:12px;padding:10px 0;min-height:44px"><input type="checkbox" class="lotto-play-choice" data-kind="${field}" data-number="${esc(x.n)}"><strong style="font-size:1.4rem">${esc(x.n)}</strong><small>${x.count} กลุ่มแหล่งข้อมูล</small></label>`).join('') : '<p class="faint">ยังไม่มีเลขที่ระบุประเภทนี้โดยตรง</p>'}</section>`;
+  }).join('');
+  return `<div class="sx" style="margin:16px 0"><h3>เลือกชุดเลขที่สนใจ (เชิงทดลอง)</h3><p class="faint">เลือกเลขจากข้อมูลที่ระบุประเภทชัดเจนเท่านั้น ไม่เดาเลขบน/ล่างจากเลขรวม</p>${sections}<section class="card" style="padding:16px"><h3>รายการที่เลือก</h3><p id="lotto-play-selected" aria-live="polite">ยังไม่ได้เลือกเลข</p><button type="button" id="lotto-play-clear" class="btn">ล้างรายการ</button></section><p class="faint">ตัวเลขเป็นเพียงข้อมูลจากสำนัก ไม่ใช่คำแนะนำให้ซื้อหรือโอกาสถูกรางวัล</p></div>`;
+}
+
+
+/* Automatic source digest. Only explicitly categorized numbers are used. */
+function autoPicksPanel(rows) {
+  const kinds = [
+    ['top3', '3 ตัวบน', 3], ['top2', '2 ตัวบน', 2],
+    ['bottom2', '2 ตัวล่าง', 2], ['digits', 'เลขวิ่ง', 1], ['pairs', 'เลข 2 ตัวรวม', 2]
+  ];
+  const vote = (field, size) => {
+    const counts = new Map();
+    for (const r of rows) for (const n of new Set(r[field] || [])) {
+      const v=String(n);
+      if (!new RegExp('^[0-9]{'+size+'}$').test(v)) continue;
+      if (!counts.has(v)) counts.set(v, new Set());
+      counts.get(v).add(r.group || r.url);
+    }
+    return [...counts].map(([n, groups]) => ({n, score:groups.size}))
+      .sort((a,b) => b.score-a.score || a.n.localeCompare(b.n)).slice(0,2);
+  };
+  const cards = kinds.map(([field,label,size]) => {
+    const chosen=vote(field,size);
+    return `<article class="card" style="padding:16px;min-width:0">
+      <h3 style="margin:0 0 10px;font-size:1rem">${label}</h3>
+      ${chosen.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${chosen.map(x=>
+        `<div style="border:1px solid rgba(128,128,128,.3);border-radius:12px;padding:10px 14px;min-width:82px;text-align:center"><b style="font-size:1.6rem">${esc(x.n)}</b><div style="font-size:.75rem">${x.score} กลุ่มสำนัก</div></div>`).join('')}</div>` : '<p style="font-size:.85rem;opacity:.7">รอข้อมูลที่ระบุประเภทนี้ชัดเจน</p>'}
+    </article>`;
+  }).join('');
+  return `<section style="margin:16px 0"><h2 style="font-size:1.2rem">สรุปเลขอัตโนมัติประจำงวด</h2>
+    <p style="font-size:.85rem;opacity:.75">เลือกสูงสุดหมวดละ 2 เลขจากจำนวนกลุ่มแหล่งข้อมูลที่กล่าวถึง (คะแนนเท่ากันเรียงเลขน้อยก่อน)</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px">${cards}</div>
+    <details style="margin-top:12px"><summary>ที่มาและข้อจำกัด</summary><p style="font-size:.85rem">นับหนึ่งเสียงต่อกลุ่มแหล่งข้อมูลต่อเลข ไม่สร้างเลขกลับหรือเลข 3 ตัวเอง ข้อมูลเลขรวมไม่ถูกนำไปอ้างเป็นเลขบนหรือล่าง คะแนนเป็นเพียงจำนวนแหล่ง ไม่ใช่ความน่าจะเป็นถูกรางวัล</p></details>
+  </section>`;
+}
+
 async function pageSources() {
   let feed;
   try {
@@ -468,6 +624,34 @@ async function pageSources() {
     .sx .sx-note{margin:0;font-size:.8rem;opacity:.75;line-height:1.5}
     .sx .sx-link{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid rgba(128,128,128,.4);border-radius:12px;font-weight:600;text-decoration:none}
     .sx .sx-warn{font-size:.78rem;opacity:.75;margin:2px}
+    .sx .sx-badge{font-size:.72rem;font-weight:700;padding:3px 10px;border-radius:999px;background:rgba(212,160,23,.2);color:#b7791f}
+        .sx .sx-pick{padding:16px;border:1px solid #d4a017}
+    .sx .sx-pick-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .sx .sx-pick-head h3{margin:0}
+    .sx .sx-badge{font-size:.72rem;font-weight:700;padding:3px 10px;border-radius:999px;background:rgba(212,160,23,.2);color:#b7791f}
+    .sx .sx-pick-sub{font-size:.78rem;opacity:.7;margin:4px 0 8px}
+    .sx .sx-pick-sec h4{margin:14px 0 8px;font-size:.9rem}
+    .sx .sx-pk-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+    .sx .sx-pk{border:1px solid rgba(128,128,128,.3);border-radius:14px;padding:12px;display:grid;gap:8px;min-width:0}
+    .sx .sx-pk-top{display:flex;align-items:center;gap:12px}
+    .sx .sx-pk-num{font-size:2.2rem;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:.04em;min-width:64px}
+    .sx .sx-pk-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+    .sx .sx-pk-meta small{font-size:.75rem;opacity:.75}
+    .sx .sx-pk-meta strong{font-size:.95rem}
+    .sx .sx-pk-bar{height:8px;border-radius:999px;background:rgba(128,128,128,.22);overflow:hidden}
+    .sx .sx-pk-bar i{display:block;height:100%;background:#d4a017;border-radius:999px}
+    .sx .sx-pk-why{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+    .sx .sx-pk-why li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:.78rem;border-top:1px dashed rgba(128,128,128,.3);padding-top:6px}
+    .sx .sx-pk-why li:first-child{border-top:0;padding-top:0}
+    .sx .sx-pk-l{grid-column:1;font-weight:600}
+    .sx .sx-pk-w{grid-column:1;opacity:.7;overflow-wrap:anywhere}
+    .sx .sx-pk-why li b{grid-column:2;grid-row:1 / span 2;align-self:center;font-variant-numeric:tabular-nums}
+    .sx .sx-pk-tie{margin:0;font-size:.72rem;line-height:1.45;color:#b7791f}
+    .sx .sx-pick-3{font-size:.78rem;opacity:.7;margin:12px 0 4px}
+    .sx .sx-pick-d{font-size:.78rem;margin:6px 0;line-height:1.6}
+    .sx .sx-pk-chip{display:inline-block;margin:2px 4px 2px 0;padding:2px 10px;border:1px solid rgba(128,128,128,.35);border-radius:999px;font-variant-numeric:tabular-nums}
+    .sx .sx-pk-chip em{font-style:normal;opacity:.65;margin-left:4px}
+    .sx .sx-pick-warn{font-size:.75rem;line-height:1.5;opacity:.8;margin:10px 0 0}
     @media(min-width:760px){.sx .sx-list{grid-template-columns:1fr 1fr}}
   </style>
   <div class="sx">
@@ -479,6 +663,8 @@ async function pageSources() {
         <p>เลขที่มาจากแผ่นเดียวกันนับเป็น 1 กลุ่ม เพื่อไม่ให้นับเสียงซ้ำ ข้อมูลคัดกรองจากบทความที่ตรวจสอบได้ ไม่ใช่การดึงสดจากทุกเว็บไซต์</p>
       </details>
     </section>
+    
+    ${autoPicksPanel(valid)}
     ${block("digits", "เลขเด่น 1 หลัก", "กรอบสีทอง = ถูกกล่าวถึงตั้งแต่ 2 กลุ่มแหล่งข้อมูลขึ้นไป")}
     ${block("pairs", "เลข 2 ตัวที่ระบุโดยตรง", "ไม่รวมเลขกลับหรือเลขที่ผู้เขียนข่าวจับคู่เพิ่ม")}
     <h3 class="sx-title">แยกตามสำนัก (${valid.length})</h3>
@@ -543,3 +729,17 @@ function toggleTheme() {
 document.getElementById("theme")?.addEventListener("click", toggleTheme);
 window.addEventListener("hashchange", render);
 render();
+
+// Local-only selection; no purchases or external calls.
+document.addEventListener("change", e => {
+  if (!e.target.matches(".lotto-play-choice")) return;
+  const choices=[...document.querySelectorAll(".lotto-play-choice:checked")];
+  const out=document.getElementById("lotto-play-selected");
+  if (out) out.textContent=choices.length ? choices.map(c=>({top3:"3 ตัวบน",top2:"2 ตัวบน",bottom2:"2 ตัวล่าง"}[c.dataset.kind]+": "+c.dataset.number)).join(" | ") : "ยังไม่ได้เลือกเลข";
+});
+document.addEventListener("click", e => {
+  if (e.target.id!=="lotto-play-clear") return;
+  document.querySelectorAll(".lotto-play-choice:checked").forEach(c=>c.checked=false);
+  const out=document.getElementById("lotto-play-selected");
+  if(out) out.textContent="ยังไม่ได้เลือกเลข";
+});
