@@ -57,3 +57,22 @@ cd web/public && python -m http.server 8080   # เปิด http://localhost:80
 
 ## โควตาฟรีที่ออกแบบไว้ (Spark)
 Firestore 50K reads/วัน, 20K writes/วัน, 1 GiB — แต่ละหน้าอ่าน 1–8 เอกสาร (เก็บผลคำนวณล่วงหน้า) และ `publish.py` เขียน draws เฉพาะงวดใหม่
+
+## Feature: เลขเด่นหลายสำนัก
+- เปิดหน้า `#/sources` (เมนู “เลขหลายสำนัก”) แสดงเลขเด่น 1 หลัก และเลข 2 ตัวตรงที่ถูกกล่าวถึง พร้อมลิงก์บทความและวันเผยแพร่
+- ข้อมูลที่ตรวจสอบและบันทึกไว้ใน `web/public/data/lotto-sources.json` เป็น **snapshot ที่คัดกรอง ณ 30 ธ.ค. 2569** สำหรับงวด 2 ม.ค. 2570 ไม่ใช่ feed แบบ real-time
+- เมื่อเปลี่ยนงวด ให้อัปเดต `drawDate`, `updatedAt` และ `entries` ของไฟล์ JSON โดยตรวจสอบบทความจริงก่อน deploy ใหม่ (ระบุ `date` ของแต่ละรายการให้ตรงงวด)
+- `digits` = เลขเด่น 1 หลักที่สำนักระบุจริง, `pairs` = เลข 2 ตัวตรงที่สำนักระบุจริง; ไม่รวมเลขกลับ/เลขที่ผู้เขียนข่าวจับคู่เพิ่ม
+- ถ้าสองข่าวอ้างแผ่นเดียวกัน ให้กำหนด `group` ค่าเดียวกัน เพื่อไม่นับเป็นเสียงสนับสนุนอิสระสองแห่ง
+- ลิงก์ภายนอกใช้เพื่อให้ผู้ใช้ตรวจสอบข้อมูลเอง; ไม่ได้อ้างว่าเว็บสำนักต่าง ๆ เปิด API หรืออนุญาต scraping
+- หน้าเว็บไม่รับข้อมูลจากผู้ใช้และไม่ต้องใช้ Cloud Functions จึงใช้กับ Firebase Hosting แผน Spark ได้
+
+## Auto Collection (GitHub Actions + Firebase Spark)
+- Workflow: `.github/workflows/collect-sources.yml`, daily at ~08:15 Thailand (GitHub may delay).
+- Collector: `pipeline/collect_sources.py` reads Google News RSS search results scoped to selected publisher domains in `pipeline/source-feeds.json`. **RSS search results are not guaranteed to be complete, and many excerpts contain no extractable numbers.** The collector deliberately omits uncertain numbers rather than guessing. It does not scrape full articles, and may show no new entries until suitable RSS descriptions are available.
+- The script only retains explicitly labelled single digits and two-digit numbers; source link and extraction note appear in the app. News links may be Google News redirect URLs. Verify before relying on them.
+- To activate: upload this project to a GitHub repository with Actions enabled. Configure `Settings > Secrets and variables > Actions > New repository secret` named `FIREBASE_SA` containing a Firebase service account JSON with Hosting deploy permissions. Ensure Actions workflow has `Read and write permissions` for repository contents. Configure correct project ID in `.firebaserc` and the deploy command, and hosting target if multiple sites are used.
+- Run manually: `python pipeline/collect_sources.py --date 2026-12-30`; test: `python -m unittest discover -s pipeline/tests -p 'test_collect_sources.py'`. Then GitHub `Actions > collect-lottery-sources > Run workflow`.
+- Only changed JSON triggers a commit and Hosting deployment. The prior draw is removed from the live JSON when the next draw starts. For historical archives, a separate storage design is required.
+- Draw dates are nominal 1st and 16th, with an explicit 2027-01-02 exception. **Add future official date exceptions to `next_draw()`** before relying on the date displayed for holiday-shifted draws.
+- This does not use Firestore or Cloud Functions for collecting sources. Firebase Hosting traffic/storage quotas still apply. No deployment or real network RSS validation was performed in this delivered package.

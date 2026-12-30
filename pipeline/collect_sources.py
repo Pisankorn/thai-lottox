@@ -12,12 +12,12 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from zoneinfo import ZoneInfo
+
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'web/public/data/lotto-sources.json'
 CONFIG = ROOT / 'pipeline/source-feeds.json'
-TZ = ZoneInfo('Asia/Bangkok')
+TZ = dt.timezone(dt.timedelta(hours=7))
 AGENT = 'ThaiLottoX-Research/1.0 (RSS metadata only; contact site owner for full-text rights)'
 
 def next_draw(today):

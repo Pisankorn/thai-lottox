@@ -36,14 +36,14 @@ const svg = (k, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none
 
 const NAV = [
   ["", "ภาพรวม", "home"], ["weekday", "ตามวัน", "cal"], ["compare", "เปรียบเทียบ", "cmp"],
-  ["predict", "เชิงทดลอง", "spark"], ["backtest", "Backtest", "chart"], ["history", "ผลย้อนหลัง", "list"], ["admin", "ผู้ดูแล", "shield"],
+  ["predict", "เชิงทดลอง", "spark"], ["sources", "เลขหลายสำนัก", "list"], ["backtest", "Backtest", "chart"], ["history", "ผลย้อนหลัง", "list"], ["admin", "ผู้ดูแล", "shield"],
 ];
 document.getElementById("nav").innerHTML = NAV.map(([p, t, i]) => `<a href="#/${p}" data-p="${p}">${svg(i)}<span>${t}</span></a>`).join("");
 
 /* ---------- แอปบนมือถือ: แถบเมนูล่าง + แผ่นเมนูเพิ่มเติม ---------- */
-const TITLES = { "": "Thai LottoX", weekday: "สถิติตามวัน", compare: "เปรียบเทียบเลข", predict: "อันดับเชิงทดลอง", backtest: "Backtest", history: "ผลย้อนหลัง", admin: "ผู้ดูแลระบบ" };
+const TITLES = { "": "Thai LottoX", weekday: "สถิติตามวัน", compare: "เปรียบเทียบเลข", predict: "อันดับเชิงทดลอง", backtest: "Backtest", history: "ผลย้อนหลัง", sources: "เลขเด่นหลายสำนัก", admin: "ผู้ดูแลระบบ" };
 const TABS = [["", "หน้าแรก", "home"], ["weekday", "ตามวัน", "cal"], ["predict", "ทดลอง", "spark"], ["history", "ย้อนหลัง", "list"]];
-const MORE = ["compare", "backtest", "admin"];
+const MORE = ["sources", "compare", "backtest", "admin"];
 const $tab = document.getElementById("tabbar"), $sheet = document.getElementById("sheet"), $sheetBg = document.getElementById("sheetBg");
 if ($tab) $tab.innerHTML = TABS.map(([p, t, i]) => `<a href="#/${p}" data-p="${p}">${svg(i)}<span>${t}</span></a>`).join("") +
   `<button type="button" id="moreBtn" aria-haspopup="dialog">${svg("more")}<span>เพิ่มเติม</span></button>`;
@@ -56,6 +56,7 @@ function openSheet() {
   const item = (href, icon, t, meta) => `<a href="${href}"><span class="ic">${svg(icon)}</span><span>${t}<span class="meta">${meta}</span></span></a>`;
   const canInstall = !isStandalone() && (deferredInstall || isIOS);
   $sheet.innerHTML = `<div class="grab"></div><h3>เมนู</h3>
+    ${item("#/sources", "list", "เลขเด่นหลายสำนัก", "รวบรวมเลขจากหลายสำนัก พร้อมลิงก์ต้นทาง")}
     ${item("#/compare", "cmp", "เปรียบเทียบเลข", "ดูเลขที่สนใจเทียบกับการสุ่ม")}
     ${item("#/backtest", "chart", "ผลทดสอบย้อนหลัง", "วิธีต่าง ๆ ดีกว่าการสุ่มไหม")}
     ${item("#/admin", "shield", "ผู้ดูแลระบบ", "สำหรับผู้ดูแลเท่านั้น")}
@@ -368,8 +369,126 @@ async function importCsv(file, msg) {
   } catch (err) { msg.textContent = "ผิดพลาด: " + err.message; }
 }
 
+
+/* ============================ เลขเด่นหลายสำนัก ============================ */
+async function pageSources() {
+  let feed;
+  try {
+    const response = await fetch("data/lotto-sources.json?v=" + Date.now(), { cache: "no-store" });
+    if (!response.ok) throw new Error("ไม่พบไฟล์ข้อมูล");
+    feed = await response.json();
+  } catch (error) {
+    return `<section class="card" style="padding:20px"><h2>เลขเด่นหลายสำนัก</h2><p>ยังโหลดข้อมูลไม่ได้: ${esc(error.message)}</p></section>`;
+  }
+
+  const valid = (feed.entries || []).filter((x) => x.date === feed.drawDate && typeof x.url === "string" && x.url.startsWith("https://"));
+
+  // จำนวน "กลุ่มแหล่งข้อมูล" ต่อเลข (แผ่นรวมเดียวกันนับเป็น 1 กลุ่ม)
+  const aggregate = (field) => {
+    const map = new Map();
+    for (const row of valid) {
+      for (const number of new Set(row[field] || [])) {
+        if (!map.has(number)) map.set(number, new Map());
+        map.get(number).set(row.group || row.url, row.publisher || row.source);
+      }
+    }
+    return [...map]
+      .map(([number, groups]) => ({ number, count: groups.size, who: [...new Set(groups.values())] }))
+      .sort((a, b) => b.count - a.count || a.number.localeCompare(b.number));
+  };
+
+  const chip = (x) =>
+    `<div class="sx-chip${x.count >= 2 ? " hot" : ""}">
+       <b>${esc(x.number)}</b>
+       <span>${x.count} กลุ่ม</span>
+       <small>${x.who.map(esc).join(", ")}</small>
+     </div>`;
+
+  const block = (field, title, hint) => {
+    const items = aggregate(field);
+    return `<section class="card sx-block">
+      <h3>${title}</h3>
+      <p class="sx-hint">${hint}</p>
+      <div class="sx-chips">${items.length ? items.map(chip).join("") : '<p class="sx-empty">ยังไม่มีข้อมูล</p>'}</div>
+    </section>`;
+  };
+
+  const groupSize = new Map();
+  for (const r of valid) if (r.group) groupSize.set(r.group, (groupSize.get(r.group) || 0) + 1);
+
+  const nums = (list) => (list && list.length ? list.map((n) => `<span class="sx-num">${esc(n)}</span>`).join("") : '<span class="sx-none">ไม่ระบุ</span>');
+
+  const cards = valid
+    .map(
+      (x) => `<article class="card sx-card">
+      <header>
+        <span class="sx-pub">${esc(x.publisher || "-")}</span>
+        <span class="sx-date">เผยแพร่ ${thDate(x.published)}</span>
+      </header>
+      <h4>${esc(x.source)}</h4>
+      <div class="sx-row"><label>เลขเด่น</label><div class="sx-nums">${nums(x.digits)}</div></div>
+      <div class="sx-row"><label>2 ตัว</label><div class="sx-nums">${nums(x.pairs)}</div></div>
+      ${x.group && groupSize.get(x.group) > 1 ? '<p class="sx-tag">แผ่นรวมเดียวกัน นับเป็น 1 กลุ่ม</p>' : ""}
+      ${x.note ? `<p class="sx-note">${esc(x.note)}</p>` : ""}
+      <a class="sx-link" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">อ่านต้นทาง ↗</a>
+    </article>`
+    )
+    .join("");
+
+  return `<style>
+    .sx{display:grid;gap:14px}
+    .sx .sx-head{padding:18px}
+    .sx .sx-head h2{margin:4px 0 6px;font-size:1.25rem;line-height:1.3}
+    .sx .sx-head p{margin:4px 0;font-size:.9rem}
+    .sx details{margin-top:8px;font-size:.85rem}
+    .sx summary{cursor:pointer;min-height:32px;display:flex;align-items:center;font-weight:600}
+    .sx .sx-block{padding:16px}
+    .sx .sx-block h3{margin:0}
+    .sx .sx-hint{margin:2px 0 12px;font-size:.8rem;opacity:.7}
+    .sx .sx-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+    .sx .sx-chip{border:1px solid rgba(128,128,128,.3);border-radius:14px;padding:10px 8px;text-align:center;display:flex;flex-direction:column;gap:2px;min-width:0}
+    .sx .sx-chip b{font-size:1.7rem;line-height:1.1;font-variant-numeric:tabular-nums}
+    .sx .sx-chip span{font-size:.8rem;font-weight:600}
+    .sx .sx-chip small{font-size:.7rem;opacity:.7;overflow-wrap:anywhere}
+    .sx .sx-chip.hot{border-color:#d4a017;background:rgba(212,160,23,.16)}
+    .sx .sx-empty{margin:0;opacity:.7}
+    .sx .sx-title{margin:6px 2px 0;font-size:1.05rem}
+    .sx .sx-list{display:grid;gap:12px;grid-template-columns:1fr}
+    .sx .sx-card{padding:14px;display:grid;gap:10px}
+    .sx .sx-card header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .sx .sx-pub{font-weight:700;border:1px solid rgba(128,128,128,.35);border-radius:999px;padding:2px 12px;font-size:.85rem}
+    .sx .sx-date{font-size:.75rem;opacity:.7}
+    .sx .sx-card h4{margin:0;font-size:.95rem;line-height:1.4;overflow-wrap:anywhere}
+    .sx .sx-row{display:grid;grid-template-columns:64px 1fr;gap:8px;align-items:start}
+    .sx .sx-row label{font-size:.8rem;opacity:.7;padding-top:5px}
+    .sx .sx-nums{display:flex;flex-wrap:wrap;gap:6px}
+    .sx .sx-num{min-width:40px;text-align:center;padding:4px 10px;border-radius:10px;background:rgba(99,102,241,.14);font-weight:700;font-variant-numeric:tabular-nums}
+    .sx .sx-none{font-size:.85rem;opacity:.6;padding-top:4px}
+    .sx .sx-tag{margin:0;font-size:.75rem;color:#b7791f}
+    .sx .sx-note{margin:0;font-size:.8rem;opacity:.75;line-height:1.5}
+    .sx .sx-link{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid rgba(128,128,128,.4);border-radius:12px;font-weight:600;text-decoration:none}
+    .sx .sx-warn{font-size:.78rem;opacity:.75;margin:2px}
+    @media(min-width:760px){.sx .sx-list{grid-template-columns:1fr 1fr}}
+  </style>
+  <div class="sx">
+    <section class="card sx-head">
+      <div class="eyebrow">รวบรวมเลขเด่นจากสื่อและสำนัก</div>
+      <h2>เลขเด่นหลายสำนัก · งวด ${thDate(feed.drawDate)}</h2>
+      <p>${valid.length} รายการ · ตรวจล่าสุด ${thDate(feed.updatedAt)}</p>
+      <details><summary>วิธีนับและข้อจำกัด</summary>
+        <p>เลขที่มาจากแผ่นเดียวกันนับเป็น 1 กลุ่ม เพื่อไม่ให้นับเสียงซ้ำ ข้อมูลคัดกรองจากบทความที่ตรวจสอบได้ ไม่ใช่การดึงสดจากทุกเว็บไซต์</p>
+      </details>
+    </section>
+    ${block("digits", "เลขเด่น 1 หลัก", "กรอบสีทอง = ถูกกล่าวถึงตั้งแต่ 2 กลุ่มแหล่งข้อมูลขึ้นไป")}
+    ${block("pairs", "เลข 2 ตัวที่ระบุโดยตรง", "ไม่รวมเลขกลับหรือเลขที่ผู้เขียนข่าวจับคู่เพิ่ม")}
+    <h3 class="sx-title">แยกตามสำนัก (${valid.length})</h3>
+    <div class="sx-list">${cards || '<p class="sx-empty">ยังไม่มีข้อมูลสำหรับงวดนี้</p>'}</div>
+    <p class="sx-warn">คำเตือน: เป็นเพียงการรวบรวมความเห็นจากสำนักต่าง ๆ ไม่ใช่สถิติที่พิสูจน์แล้ว การออกรางวัลเป็นการสุ่ม และเลขที่ถูกพูดถึงบ่อยไม่ได้มีโอกาสออกมากขึ้น</p>
+  </div>`;
+}
+
 /* ============================ router ============================ */
-const routes = { "": pageOverview, weekday: pageWeekday, compare: pageCompare, predict: pagePredict, backtest: pageBacktest, history: () => pageHistory(false), admin: pageAdmin };
+const routes = { sources: pageSources, "": pageOverview, weekday: pageWeekday, compare: pageCompare, predict: pagePredict, backtest: pageBacktest, history: () => pageHistory(false), admin: pageAdmin };
 let lastPath = null, token = 0;
 async function render() {
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
