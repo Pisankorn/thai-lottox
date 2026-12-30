@@ -496,7 +496,123 @@ function playOptionsCard(valid) {
 
 
 /* Automatic source digest. Only explicitly categorized numbers are used. */
-function autoPicksPanel(rows) {
+/* ---------- สรุปเลขอัตโนมัติ v3: ชื่อผู้ให้เลข + เหตุผล + คะแนน + ป้ายเตือนเมื่อมาจากสำนักเดียว ---------- */
+// ชื่อ "ผู้ให้เลข": ใช้ฟิลด์ giver ถ้ามี ไม่งั้นอ่านจากหัวข้อ "เลขเด็ด <ชื่อ> งวด/วันที่" ไม่ได้ก็ใช้หัวข้อสั้น ๆ หรือชื่อผู้เผยแพร่
+function giverName(r) {
+  if (r.giver) return String(r.giver);
+  const t = String(r.source || "").trim();
+  const m = t.match(/^เลขเด็ด\s+(.+?)\s+(?:งวด|\d{1,2}\s*[\/.]|\d{1,2}\s*(?:มกราคม|ม\.ค\.))/);
+  if (m) return m[1].trim();
+  const s = t.replace(/\s*[(（][^)）]*[)）]\s*/g, " ").trim();
+  return s && s.length <= 30 ? s : r.publisher || "-";
+}
+
+function evidencePicksPanel(rows) {
+  const keyOf = (r) => r.group || r.url;
+  const G = new Set(rows.map(keyOf)).size;
+  const cats = [
+    { f: "top3", title: "3 ตัวบน", len: 3, kind: () => "ระบุเป็น 3 ตัวบน" },
+    { f: "top2", title: "2 ตัวบน", len: 2, kind: () => "ระบุเป็น 2 ตัวบน" },
+    { f: "bottom2", title: "2 ตัวล่าง", len: 2, kind: () => "ระบุเป็น 2 ตัวล่าง" },
+    { f: "digits", title: "เลขวิ่ง", len: 1, kind: () => "ระบุเป็นเลขเด่น/เลขวิ่ง" },
+    {
+      f: "pairs", title: "เลข 2 ตัวรวม", len: 2,
+      kind: (r, n) => ((r.top2 || []).includes(n) ? "ระบุเป็น 2 ตัวบน" : (r.bottom2 || []).includes(n) ? "ระบุเป็น 2 ตัวล่าง" : "ระบุเป็นเลข 2 ตัว"),
+    },
+  ];
+
+  const build = (c) => {
+    const ok = new RegExp("^\\d{" + c.len + "}$");
+    const votes = new Map(); // เลข -> Map(กลุ่ม -> {names:Set, pub, kind})
+    const providers = new Set();
+    for (const r of rows) {
+      for (const n of new Set((r[c.f] || []).map(String))) {
+        if (!ok.test(n)) continue;
+        providers.add(keyOf(r));
+        if (!votes.has(n)) votes.set(n, new Map());
+        const g = votes.get(n);
+        if (!g.has(keyOf(r))) g.set(keyOf(r), { names: new Set(), pub: r.publisher || "-", kind: c.kind(r, n) });
+        g.get(keyOf(r)).names.add(giverName(r));
+      }
+    }
+    const ranked = [...votes].map(([n, g]) => ({ n, s: g.size, g })).sort((a, b) => b.s - a.s || a.n.localeCompare(b.n));
+    const picks = ranked.slice(0, 2);
+    const top = ranked.length ? ranked[0].s : 0;
+    const hiddenTies = (p) => ranked.filter((x) => x.s === p.s && !picks.includes(x)).length;
+
+    let notice = "";
+    if (providers.size === 0) {
+      notice = `<p class="xp-empty">ยังไม่มีสำนักที่ระบุประเภทนี้ชัดเจน จึงไม่สร้างเลขขึ้นเอง</p>`;
+    } else if (providers.size === 1) {
+      const who = [...ranked[0].g.values()][0];
+      notice = `<p class="xp-warn">⚠ ข้อมูลหมวดนี้มาจากสำนักเดียว (${esc([...who.names].join(" / "))}) ตัวเลขทุกตัวได้คะแนนเท่ากัน ลำดับที่แสดงเรียงตามตัวเลข ไม่ได้แปลว่าตัวไหนเด่นกว่า</p>`;
+    } else if (top === 1) {
+      notice = `<p class="xp-warn">ยังไม่มีเลขที่หลายสำนักระบุตรงกัน คะแนนเท่ากันหมด ลำดับที่แสดงเรียงตามตัวเลข</p>`;
+    }
+
+    const pickHtml = picks
+      .map((p) => {
+        const pct = G > 0 ? Math.min(100, Math.round((p.s / G) * 100)) : 0;
+        const why = [...p.g.values()]
+          .map((v) => {
+            const nm = [...v.names].join(" / ");
+            return `<li><span>${esc(nm)}${nm !== v.pub ? ` <small>(${esc(v.pub)})</small>` : ""}</span><em>${esc(v.kind)}</em></li>`;
+          })
+          .join("");
+        const hid = hiddenTies(p);
+        return `<div class="xp-pick">
+          <div class="xp-top"><b>${esc(p.n)}</b>
+            <div class="xp-sc"><strong>${p.s} จาก ${G} กลุ่ม</strong>
+              <div class="xp-bar" role="img" aria-label="คะแนน ${p.s} จาก ${G}"><i style="width:${pct}%"></i></div></div></div>
+          <ul class="xp-why">${why}</ul>
+          ${hid > 0 ? `<p class="xp-tie">คะแนนเท่ากับเลขอื่นอีก ${hid} ตัวที่ไม่ได้แสดง จึงเรียงจากเลขน้อยไปมาก</p>` : ""}
+        </div>`;
+      })
+      .join("");
+
+    return `<article class="card xp-cat">
+      <header><h3>${c.title}</h3><span class="xp-meta">ข้อมูลจาก ${providers.size} กลุ่ม</span></header>
+      ${notice}
+      ${picks.length ? `<div class="xp-picks">${pickHtml}</div>` : ""}
+    </article>`;
+  };
+
+  return `<style>
+    .xp{margin:16px 0}
+    .xp h2{font-size:1.2rem;margin:0 0 4px}
+    .xp .xp-sub{font-size:.82rem;opacity:.75;margin:0 0 12px;line-height:1.5}
+    .xp .xp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}
+    .xp .xp-cat{padding:14px;min-width:0;display:grid;gap:10px;align-content:start}
+    .xp .xp-cat header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+    .xp .xp-cat h3{margin:0;font-size:1rem}
+    .xp .xp-meta{font-size:.72rem;opacity:.7}
+    .xp .xp-warn{margin:0;font-size:.78rem;line-height:1.5;padding:8px 10px;border-radius:10px;background:rgba(212,160,23,.16);color:#b7791f}
+    .xp .xp-empty{margin:0;font-size:.85rem;opacity:.7}
+    .xp .xp-picks{display:grid;gap:10px}
+    .xp .xp-pick{border:1px solid rgba(128,128,128,.3);border-radius:14px;padding:10px 12px;display:grid;gap:8px;min-width:0}
+    .xp .xp-top{display:flex;align-items:center;gap:12px}
+    .xp .xp-top b{font-size:2rem;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:.04em;min-width:56px}
+    .xp .xp-sc{flex:1;min-width:0;display:grid;gap:4px}
+    .xp .xp-sc strong{font-size:.9rem}
+    .xp .xp-bar{height:8px;border-radius:999px;background:rgba(128,128,128,.22);overflow:hidden}
+    .xp .xp-bar i{display:block;height:100%;background:#d4a017;border-radius:999px}
+    .xp .xp-why{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+    .xp .xp-why li{display:flex;justify-content:space-between;gap:8px;font-size:.78rem;border-top:1px dashed rgba(128,128,128,.3);padding-top:4px;flex-wrap:wrap}
+    .xp .xp-why li:first-child{border-top:0;padding-top:0}
+    .xp .xp-why span{font-weight:600;overflow-wrap:anywhere;min-width:0}
+    .xp .xp-why small{font-weight:400;opacity:.7}
+    .xp .xp-why em{font-style:normal;opacity:.75}
+    .xp .xp-tie{margin:0;font-size:.72rem;color:#b7791f;line-height:1.45}
+    .sx .sx-via{font-size:.72rem;opacity:.7}
+  </style>
+  <section class="xp">
+    <h2>สรุปเลขอัตโนมัติประจำงวด</h2>
+    <p class="xp-sub">เลือกสูงสุดหมวดละ 2 เลขจากจำนวนกลุ่มแหล่งข้อมูลที่กล่าวถึง (รวม ${G} กลุ่ม) ชื่อที่แสดงคือผู้ให้เลข ส่วนวงเล็บคือผู้เผยแพร่ ไม่ใช่โอกาสถูกรางวัล ไม่มีการสร้างเลขกลับหรือเลข 3 ตัวเอง</p>
+    <div class="xp-grid">${cats.map(build).join("")}</div>
+  </section>`;
+}
+
+function autoPicksPanelOld(rows) {
   const kinds = [
     ['top3', '3 ตัวบน', 3], ['top2', '2 ตัวบน', 2],
     ['bottom2', '2 ตัวล่าง', 2], ['digits', 'เลขวิ่ง', 1], ['pairs', 'เลข 2 ตัวรวม', 2]
@@ -545,7 +661,7 @@ async function pageSources() {
     for (const row of valid) {
       for (const number of new Set(row[field] || [])) {
         if (!map.has(number)) map.set(number, new Map());
-        map.get(number).set(row.group || row.url, row.publisher || row.source);
+        map.get(number).set(row.group || row.url, giverName(row));
       }
     }
     return [...map]
@@ -578,7 +694,7 @@ async function pageSources() {
     .map(
       (x) => `<article class="card sx-card">
       <header>
-        <span class="sx-pub">${esc(x.publisher || "-")}</span>
+        <span class="sx-pub">${esc(giverName(x))}</span><span class="sx-via">เผยแพร่โดย ${esc(x.publisher || "-")}</span>
         <span class="sx-date">เผยแพร่ ${thDate(x.published)}</span>
       </header>
       <h4>${esc(x.source)}</h4>
@@ -664,7 +780,7 @@ async function pageSources() {
       </details>
     </section>
     
-    ${autoPicksPanel(valid)}
+    ${evidencePicksPanel(valid)}
     ${block("digits", "เลขเด่น 1 หลัก", "กรอบสีทอง = ถูกกล่าวถึงตั้งแต่ 2 กลุ่มแหล่งข้อมูลขึ้นไป")}
     ${block("pairs", "เลข 2 ตัวที่ระบุโดยตรง", "ไม่รวมเลขกลับหรือเลขที่ผู้เขียนข่าวจับคู่เพิ่ม")}
     <h3 class="sx-title">แยกตามสำนัก (${valid.length})</h3>
