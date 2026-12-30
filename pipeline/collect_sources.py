@@ -49,6 +49,29 @@ def extract(description):
             dest.update(re.findall(pattern, match.group(1)))
     return sorted(digits), sorted(pairs)
 
+
+def extract_categories(description):
+    """Return only explicitly labeled lottery categories from an RSS excerpt.
+
+    Conservative extraction: a label must immediately precede a numeric list.
+    Leading zeroes are preserved. Never infer top/bottom from generic pairs.
+    """
+    value = text(description)
+    specs = {
+        'top3': (r'(?:เลข\s*3\s*ตัวบน|3\s*ตัวบน|สามตัวบน|เลขสามตัวบน)', 3),
+        'top2': (r'(?:เลข\s*2\s*ตัวบน|2\s*ตัวบน|สองตัวบน|เลขสองตัวบน)', 2),
+        'bottom2': (r'(?:เลข\s*2\s*ตัวล่าง|2\s*ตัวล่าง|สองตัวล่าง|เลขสองตัวล่าง|เลขท้าย\s*2\s*ตัว)', 2),
+    }
+    result = {}
+    for field, (label, length) in specs.items():
+        numbers = set()
+        pattern = label + r'\s*[:：=-]?\s*((?:(?<!\d)\d{'+str(length)+r'}(?!\d)\s*[,/–-]\s*){0,8}(?<!\d)\d{'+str(length)+r'}(?!\d))'
+        for match in re.finditer(pattern, value, re.I):
+            for number in re.findall(r'(?<!\d)\d{'+str(length)+r'}(?!\d)', match.group(1)):
+                numbers.add(number)
+        result[field] = sorted(numbers)
+    return result
+
 def collect(config, draw, opener=urllib.request.urlopen):
     entries = []
     for feed in config['feeds']:
@@ -75,11 +98,12 @@ def collect(config, draw, opener=urllib.request.urlopen):
             if not re.search(rf'(?<!\d){d.day}(?!\d)', title):
                 continue
             digits, pairs = extract(summary)
-            if not digits and not pairs:
+            categories = extract_categories(summary)
+            if not digits and not pairs and not any(categories.values()):
                 continue
             entries.append({'source': title[:140], 'publisher': feed['name'], 'date': draw,
                             'published': dt.datetime.now(TZ).date().isoformat(), 'url': link,
-                            'digits': digits, 'pairs': pairs, 'group': link,
+                            'digits': digits, 'pairs': pairs, **categories, 'group': link,
                             'note': 'ดึงจากคำอธิบาย RSS อัตโนมัติ โปรดตรวจสอบบทความต้นทาง'})
     # Deduplicate by URL, retain one article even when several queries return it.
     return list({x['url']: x for x in entries}.values())[:60]
