@@ -1,0 +1,8 @@
+{
+  "feeds": [
+    {"name": "Thaiger", "query": "site:thethaiger.com/th/news เลขเด็ด"},
+    {"name": "ไทยรัฐ", "query": "site:thairath.co.th เลขเด็ด"},
+    {"name": "เดลินิวส์", "query": "site:dailynews.co.th เลขเด็ด"},
+    {"name": "คมชัดลึก", "query": "site:komchadluek.net เลขเด็ด"}
+  ]
+}
