@@ -26,15 +26,24 @@ jobs:
           python-version: '3.11'
 
       - name: Run tests
-        run: python -m unittest discover -s pipeline/tests -p "test_fetch_*.py"
+        run: |
+          python -m unittest discover -s pipeline/tests -p "test_fetch_*.py"
+          python -m unittest discover -s pipeline/tests -p "test_archive_sources.py"
+
+      # เก็บสำเนางวดปัจจุบันไว้ก่อน ดึงข้อมูลใหม่ (ถ้าขึ้นงวดใหม่ ข้อมูลงวดเก่าจะถูกแทนที่ในไฟล์หลัก)
+      - name: Archive current draw (before fetch)
+        run: python pipeline/archive_sources.py
 
       - name: Fetch numbers from Thaiger feed
         run: python pipeline/fetch_feed.py --write
 
+      - name: Archive current draw (after fetch)
+        run: python pipeline/archive_sources.py
+
       - name: Detect data change
         id: changed
         run: |
-          if [ -n "$(git status --porcelain -- web/public/data/lotto-sources.json)" ]; then
+          if [ -n "$(git status --porcelain -- web/public/data)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -45,7 +54,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add web/public/data/lotto-sources.json
+          git add web/public/data
           git commit -m "chore: update lottery sources"
           git pull --rebase origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"

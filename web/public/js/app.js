@@ -41,9 +41,9 @@ const NAV = [
 document.getElementById("nav").innerHTML = NAV.map(([p, t, i]) => `<a href="#/${p}" data-p="${p}">${svg(i)}<span>${t}</span></a>`).join("");
 
 /* ---------- แอปบนมือถือ: แถบเมนูล่าง + แผ่นเมนูเพิ่มเติม ---------- */
-const TITLES = { "": "Thai LottoX", weekday: "สถิติตามวัน", compare: "เปรียบเทียบเลข", predict: "อันดับเชิงทดลอง", backtest: "Backtest", history: "ผลย้อนหลัง", sources: "เลขเด่นหลายสำนัก", admin: "ผู้ดูแลระบบ" };
+const TITLES = { "": "Thai LottoX", weekday: "สถิติตามวัน", compare: "เปรียบเทียบเลข", predict: "อันดับเชิงทดลอง", backtest: "Backtest", history: "ผลย้อนหลัง", sources: "เลขเด่นหลายสำนัก", sourcehistory: "เลขหลายสำนักย้อนหลัง", admin: "ผู้ดูแลระบบ" };
 const TABS = [["", "หน้าแรก", "home"], ["weekday", "ตามวัน", "cal"], ["predict", "ทดลอง", "spark"], ["history", "ย้อนหลัง", "list"]];
-const MORE = ["sources", "compare", "backtest", "admin"];
+const MORE = ["sources", "sourcehistory", "compare", "backtest", "admin"];
 const $tab = document.getElementById("tabbar"), $sheet = document.getElementById("sheet"), $sheetBg = document.getElementById("sheetBg");
 if ($tab) $tab.innerHTML = TABS.map(([p, t, i]) => `<a href="#/${p}" data-p="${p}">${svg(i)}<span>${t}</span></a>`).join("") +
   `<button type="button" id="moreBtn" aria-haspopup="dialog">${svg("more")}<span>เพิ่มเติม</span></button>`;
@@ -57,6 +57,7 @@ function openSheet() {
   const canInstall = !isStandalone() && (deferredInstall || isIOS);
   $sheet.innerHTML = `<div class="grab"></div><h3>เมนู</h3>
     ${item("#/sources", "list", "เลขเด่นหลายสำนัก", "รวบรวมเลขจากหลายสำนัก พร้อมลิงก์ต้นทาง")}
+    ${item("#/sourcehistory", "list", "เลขหลายสำนักย้อนหลัง", "ดูเลขที่เก็บไว้ของงวดก่อน ๆ")}
     ${item("#/compare", "cmp", "เปรียบเทียบเลข", "ดูเลขที่สนใจเทียบกับการสุ่ม")}
     ${item("#/backtest", "chart", "ผลทดสอบย้อนหลัง", "วิธีต่าง ๆ ดีกว่าการสุ่มไหม")}
     ${item("#/admin", "shield", "ผู้ดูแลระบบ", "สำหรับผู้ดูแลเท่านั้น")}
@@ -780,6 +781,7 @@ async function pageSources() {
       </details>
     </section>
     
+    <a href="#/sourcehistory" style="display:inline-block;margin:0 0 8px;font-weight:600">ดูเลขงวดก่อน ๆ →</a>
     ${evidencePicksPanel(valid)}
     ${block("digits", "เลขเด่น 1 หลัก", "กรอบสีทอง = ถูกกล่าวถึงตั้งแต่ 2 กลุ่มแหล่งข้อมูลขึ้นไป")}
     ${block("pairs", "เลข 2 ตัวที่ระบุโดยตรง", "ไม่รวมเลขกลับหรือเลขที่ผู้เขียนข่าวจับคู่เพิ่ม")}
@@ -790,7 +792,161 @@ async function pageSources() {
 }
 
 /* ============================ router ============================ */
-const routes = { sources: pageSources, "": pageOverview, weekday: pageWeekday, compare: pageCompare, predict: pagePredict, backtest: pageBacktest, history: () => pageHistory(false), admin: pageAdmin };
+/* ============================ เลขหลายสำนักย้อนหลัง ============================ */
+async function pageSourceHistory(q) {
+  const STYLE = `<style>
+    .ah{display:grid;gap:14px}
+    .ah .ah-head{padding:16px}
+    .ah .ah-head h2{margin:4px 0 6px;font-size:1.2rem;line-height:1.3}
+    .ah .ah-head p{margin:4px 0;font-size:.85rem;line-height:1.5}
+    .ah .ah-back{display:inline-block;font-weight:600;font-size:.9rem;margin-bottom:4px}
+    .ah .ah-draws{display:flex;flex-wrap:wrap;gap:8px;max-height:9.5rem;overflow-y:auto;padding:2px}
+    .ah .ah-draw{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:44px;padding:6px 12px;border:1px solid rgba(128,128,128,.4);border-radius:12px;text-decoration:none;font-weight:600;font-size:.85rem}
+    .ah .ah-draw small{font-weight:400;font-size:.7rem;opacity:.7}
+    .ah .ah-draw.on{border-color:#d4a017;background:rgba(212,160,23,.18)}
+    .ah .ah-sum{padding:16px;display:grid;gap:10px}
+    .ah .ah-sum h3{margin:0;font-size:1rem}
+    .ah .ah-sum h4{margin:0 0 4px;font-size:.85rem}
+    .ah .ah-sum p{margin:0;font-size:.8rem;line-height:1.5}
+    .ah .ah-sum small,.ah .ah-muted{font-size:.75rem;opacity:.7}
+    .ah .ah-ns{display:flex;flex-wrap:wrap;gap:6px}
+    .ah .ah-n{display:inline-flex;align-items:baseline;gap:6px;padding:4px 10px;border-radius:10px;border:1px solid rgba(128,128,128,.3);font-variant-numeric:tabular-nums}
+    .ah .ah-n b{font-size:1.15rem}
+    .ah .ah-n i{font-style:normal;font-size:.7rem;opacity:.7}
+    .ah .ah-n.hot{border-color:#d4a017;background:rgba(212,160,23,.16)}
+    .ah details{font-size:.82rem}
+    .ah summary{cursor:pointer;min-height:32px;display:flex;align-items:center;font-weight:600}
+    .ah .ah-title{margin:4px 2px 0;font-size:1.05rem}
+    .ah .ah-list{display:grid;gap:12px;grid-template-columns:1fr}
+    .ah .ah-card{padding:14px;display:grid;gap:8px;min-width:0}
+    .ah .ah-card header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .ah .ah-giver{font-weight:700;overflow-wrap:anywhere}
+    .ah .ah-via{font-size:.72rem;opacity:.7}
+    .ah .ah-date{font-size:.72rem;opacity:.7}
+    .ah .ah-row{display:grid;grid-template-columns:72px 1fr;gap:8px;align-items:start}
+    .ah .ah-row label{font-size:.78rem;opacity:.7;padding-top:4px}
+    .ah .ah-num{min-width:38px;text-align:center;padding:3px 9px;border-radius:9px;background:rgba(99,102,241,.14);font-weight:700;font-variant-numeric:tabular-nums}
+    .ah .ah-ev{margin:4px 0 0;padding-left:18px;font-size:.78rem;opacity:.85;overflow-wrap:anywhere}
+    .ah .ah-link{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid rgba(128,128,128,.4);border-radius:12px;font-weight:600;text-decoration:none}
+    .ah .ah-warn{font-size:.75rem;line-height:1.5;opacity:.8;margin:2px}
+    @media(min-width:760px){.ah .ah-list{grid-template-columns:1fr 1fr}}
+  </style>`;
+
+  // Firebase Hosting ส่ง index.html กลับมา (สถานะ 200) เมื่อไม่พบไฟล์ จึงต้องลอง parse เป็น JSON จริง
+  const getJson = async (path) => {
+    const res = await fetch(path + "?v=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const body = await res.text();
+    try { return JSON.parse(body); } catch (e) { throw new Error("ไม่พบไฟล์ข้อมูล"); }
+  };
+  const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const shell = (inner) => `${STYLE}<div class="ah">${inner}</div>`;
+
+  let index = null;
+  try { index = await getJson("data/archive/index.json"); } catch (e) { index = null; }
+  const draws = index && Array.isArray(index.draws) ? index.draws.filter((d) => d && isDate(d.drawDate)) : [];
+  if (!draws.length) {
+    return shell(`<section class="card ah-head"><a class="ah-back" href="#/sources">← กลับหน้าเลขงวดล่าสุด</a>
+      <h2>เลขหลายสำนักย้อนหลัง</h2>
+      <p>ยังไม่มีข้อมูลย้อนหลัง ระบบจะเริ่มเก็บสำเนาของแต่ละงวดหลังรันตัวเก็บข้อมูลครั้งแรก</p></section>`);
+  }
+
+  const want = q && typeof q.get === "function" ? q.get("draw") : null;
+  const cur = draws.find((d) => d.drawDate === want) || draws[0]; // ใช้เฉพาะงวดที่อยู่ใน index เท่านั้น
+
+  let doc;
+  try { doc = await getJson("data/archive/" + cur.drawDate + ".json"); } catch (e) {
+    return shell(`<section class="card ah-head"><a class="ah-back" href="#/sources">← กลับหน้าเลขงวดล่าสุด</a>
+      <h2>เปิดข้อมูลงวด ${esc(thDate(cur.drawDate))} ไม่ได้</h2><p>${esc(e.message)}</p></section>`);
+  }
+  const entries = (doc && Array.isArray(doc.entries) ? doc.entries : []).filter((x) => x && typeof x.url === "string" && x.url.startsWith("https://"));
+  const keyOf = (r) => r.group || r.url;
+  const giverName = (r) => {
+    if (r.giver) return String(r.giver);
+    const t = String(r.source || "").trim();
+    const m = t.match(/^เลขเด็ด\s+(.+?)\s+(?:งวด|\d{1,2}\s*[\/.]|\d{1,2}\s*(?:มกราคม|ม\.ค\.))/);
+    if (m) return m[1].trim();
+    const s = t.replace(/\s*[(（][^)）]*[)）]\s*/g, " ").trim();
+    return s && s.length <= 30 ? s : r.publisher || "-";
+  };
+
+  const tally = (field, len) => {
+    const ok = new RegExp("^\\d{" + len + "}$");
+    const m = new Map();
+    for (const r of entries) {
+      for (const n of new Set((Array.isArray(r[field]) ? r[field] : []).map(String))) {
+        if (!ok.test(n)) continue;
+        if (!m.has(n)) m.set(n, new Set());
+        m.get(n).add(keyOf(r));
+      }
+    }
+    return [...m].map(([n, g]) => ({ n, c: g.size })).sort((a, b) => b.c - a.c || a.n.localeCompare(b.n));
+  };
+  const chip = (x) => `<span class="ah-n${x.c >= 2 ? " hot" : ""}"><b>${esc(x.n)}</b><i>${x.c} กลุ่ม</i></span>`;
+  const G = new Set(entries.map(keyOf)).size;
+
+  const digitsAll = tally("digits", 1);
+  const pairsAll = tally("pairs", 2);
+  const block = (title, all) => {
+    const common = all.filter((x) => x.c >= 2);
+    return `<div><h4>${title}</h4>${
+      common.length ? `<div class="ah-ns">${common.map(chip).join("")}</div>` : '<p class="ah-muted">ไม่มีเลขที่ 2 กลุ่มขึ้นไประบุตรงกัน</p>'
+    }${all.length ? `<details><summary>ทุกเลขที่ถูกกล่าวถึง (${all.length})</summary><div class="ah-ns">${all.map(chip).join("")}</div></details>` : ""}</div>`;
+  };
+  const cats = [["top3", "3 ตัวบน", 3], ["top2", "2 ตัวบน", 2], ["bottom2", "2 ตัวล่าง", 2]]
+    .map(([f, t, len]) => [t, tally(f, len)])
+    .filter(([, l]) => l.length)
+    .map(([t, l]) => `<div><h4>${t} <small>(ระบุประเภทชัดเจน)</small></h4><div class="ah-ns">${l.map(chip).join("")}</div></div>`)
+    .join("");
+
+  const nums = (list) => {
+    const arr = Array.isArray(list) ? list.map(String) : [];
+    return arr.length ? arr.map((n) => `<span class="ah-num">${esc(n)}</span>`).join("") : '<span class="ah-muted">ไม่ระบุ</span>';
+  };
+  const row = (label, list) => (Array.isArray(list) && list.length ? `<div class="ah-row"><label>${label}</label><div class="ah-ns">${nums(list)}</div></div>` : "");
+
+  const cards = entries.map((x) => {
+    const ev = Array.isArray(x.evidence) && x.evidence.length
+      ? `<details><summary>ข้อความต้นทางที่ใช้ดึงเลข</summary><ul class="ah-ev">${x.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>` : "";
+    return `<article class="card ah-card">
+      <header><span class="ah-giver">${esc(giverName(x))}</span>
+        <span class="ah-date">${esc(x.publisher || "-")}${isDate(x.published) ? " · เผยแพร่ " + esc(thDate(x.published)) : ""}</span></header>
+      <div class="ah-row"><label>เลขเด่น</label><div class="ah-ns">${nums(x.digits)}</div></div>
+      ${row("3 ตัวบน", x.top3)}${row("2 ตัวบน", x.top2)}${row("2 ตัวล่าง", x.bottom2)}
+      <div class="ah-row"><label>2 ตัวรวม</label><div class="ah-ns">${nums(x.pairs)}</div></div>
+      ${ev}
+      <a class="ah-link" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">อ่านต้นทาง ↗</a>
+    </article>`;
+  }).join("");
+
+  const drawChips = draws.map((d) => {
+    const on = d.drawDate === cur.drawDate;
+    return `<a class="ah-draw${on ? " on" : ""}" href="#/sourcehistory?draw=${esc(d.drawDate)}"${on ? ' aria-current="true"' : ""}>${esc(thDate(d.drawDate))}<small>${Number(d.entries) || 0} รายการ</small></a>`;
+  }).join("");
+  const oldest = draws[draws.length - 1].drawDate;
+  const changed = isDate(doc && doc.lastChanged) ? ` · บันทึกล่าสุด ${esc(thDate(doc.lastChanged))}` : "";
+
+  return shell(`
+    <section class="card ah-head">
+      <a class="ah-back" href="#/sources">← กลับหน้าเลขงวดล่าสุด</a>
+      <div class="eyebrow">ข้อมูลที่เก็บไว้ดูย้อนหลัง</div>
+      <h2>เลขหลายสำนักย้อนหลัง</h2>
+      <p>เก็บแล้ว ${draws.length} งวด (เก่าสุด ${esc(thDate(oldest))}) เลือกงวดที่ต้องการดูด้านล่าง</p>
+      <div class="ah-draws" role="navigation" aria-label="เลือกงวด">${drawChips}</div>
+    </section>
+    <section class="card ah-sum">
+      <h3>งวด ${esc(thDate(cur.drawDate))}</h3>
+      <p class="ah-muted">${entries.length} รายการ จาก ${G} กลุ่มแหล่งข้อมูล${changed}</p>
+      ${block("เลขเด่น 1 หลักที่หลายกลุ่มตรงกัน", digitsAll)}
+      ${block("เลข 2 ตัวที่หลายกลุ่มตรงกัน", pairsAll)}
+      ${cats}
+    </section>
+    <h3 class="ah-title">แยกตามผู้ให้เลข (${entries.length})</h3>
+    <div class="ah-list">${cards || '<p class="ah-muted">ไม่มีรายการในงวดนี้</p>'}</div>
+    <p class="ah-warn">เป็นสำเนาที่ระบบบันทึกไว้ตามที่เก็บได้ในแต่ละงวด ยังไม่ได้เทียบกับผลรางวัลจริง และไม่ใช่สถิติที่พิสูจน์ว่าสำนักใดแม่น การออกรางวัลเป็นการสุ่ม เลขที่หลายกลุ่มตรงกันไม่ได้มีโอกาสถูกมากกว่าเลขอื่น</p>`);
+}
+
+const routes = { sourcehistory: pageSourceHistory, sources: pageSources, "": pageOverview, weekday: pageWeekday, compare: pageCompare, predict: pagePredict, backtest: pageBacktest, history: () => pageHistory(false), admin: pageAdmin };
 let lastPath = null, token = 0;
 async function render() {
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
