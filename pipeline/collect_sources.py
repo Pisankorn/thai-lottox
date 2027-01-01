@@ -22,7 +22,7 @@ AGENT = 'ThaiLottoX-Research/1.0 (RSS metadata only; contact site owner for full
 
 def next_draw(today):
     # Calendar overrides are manually verifiable, not inferred from news snippets.
-    overrides = {'2027-01-01': '2027-01-02'}
+    overrides = {'2027-01-01': '2027-01-02', '2027-01-16': '2027-01-17'}
     for month_offset in range(3):
         y = today.year + (today.month - 1 + month_offset) // 12
         m = (today.month - 1 + month_offset) % 12 + 1
