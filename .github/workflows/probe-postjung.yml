@@ -1,0 +1,140 @@
+name: probe-postjung
+
+# ทดสอบแบบอ่านอย่างเดียว: ลองเปิด robots.txt, sitemap และบทความของ Postjung จากเครื่องของ GitHub แล้วพิมพ์ผลลงล็อก
+# ไม่แก้ไฟล์ ไม่ Commit ไม่ Deploy ไม่ใช้ secret (กดรันเองที่แท็บ Actions)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Probe Postjung
+        run: |
+          python - <<'PROBE_EOF'
+          import gzip
+          import re
+          import ssl
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import urllib.robotparser
+
+          HOST = "https://postjung.com"
+          INDEX = HOST + "/sitemap/index.xml"
+          ARTICLE = HOST + "/lotto/1751176"
+          AGENT = "ThaiLottoX-Research/1.0 (personal, non-commercial; read-only probe)"
+          DELAY = 2.0
+          LIMIT = 6_000_000
+          stats = {"requests": 0, "cert_errors": 0, "other_errors": 0}
+
+
+          def fetch(url, limit=LIMIT):
+              """ขอหน้าเดียว ลองใหม่สูงสุด 3 ครั้งเมื่อเครือข่ายสะดุดชั่วคราว ตรวจใบรับรองเต็มทุกครั้ง"""
+              last = None
+              for attempt in range(3):
+                  stats["requests"] += 1
+                  req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "*/*"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as r:
+                          data = r.read(limit)
+                      if url.endswith(".gz") or data[:2] == b"\x1f\x8b":
+                          data = gzip.decompress(data)[: limit * 3]
+                      return data.decode("utf-8", "replace"), None
+                  except urllib.error.HTTPError as exc:
+                      stats["other_errors"] += 1
+                      return None, f"HTTP {exc.code}"
+                  except Exception as exc:  # noqa: BLE001
+                      reason = getattr(exc, "reason", exc)
+                      if isinstance(reason, ssl.SSLCertVerificationError):
+                          stats["cert_errors"] += 1
+                          last = f"ใบรับรองตรวจไม่ผ่าน: {getattr(reason, 'verify_message', None) or reason} (รหัส {getattr(reason, 'verify_code', '?')})"
+                      else:
+                          stats["other_errors"] += 1
+                          last = f"{type(exc).__name__}: {reason}"
+                      print(f"    (รอบ {attempt + 1} ล้ม: {last})")
+                      time.sleep(2 * (attempt + 1))
+              return None, last
+
+
+          def locs(xml):
+              return [u.strip() for u in re.findall(r"<loc>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</loc>", xml, re.S)]
+
+
+          def main():
+              print("Python", sys.version.split()[0], "|", ssl.OPENSSL_VERSION)
+              print("== 1) robots.txt")
+              robots, err = fetch(HOST + "/robots.txt", 100_000)
+              time.sleep(DELAY)
+              rp = urllib.robotparser.RobotFileParser()
+              if robots is None:
+                  print("  อ่านไม่ได้:", err, "-> หยุด ไม่เปิดหน้าอื่น")
+                  return summary(stop=True)
+              print("  " + robots.strip().replace("\n", "\n  ")[:600])
+              rp.parse(robots.splitlines())
+              for u in (INDEX, ARTICLE):
+                  if not rp.can_fetch("ThaiLottoX-Research", u):
+                      print("  robots.txt ไม่อนุญาต:", u, "-> หยุด")
+                      return summary(stop=True)
+
+              print("\n== 2) sitemap index:", INDEX)
+              idx, err = fetch(INDEX)
+              time.sleep(DELAY)
+              if idx is None:
+                  print("  เปิดไม่ได้:", err)
+                  return summary(stop=True)
+              kids = locs(idx)
+              print(f"  ยาว {len(idx)} ตัวอักษร | <loc> {len(kids)} รายการ")
+              for k in kids[:60]:
+                  print("   -", k)
+              if len(kids) > 60:
+                  print(f"   ... และอีก {len(kids) - 60} รายการ")
+
+              print("\n== 3) ไฟล์ sitemap ย่อยที่น่าจะเกี่ยวกับหวย/ข่าว (เปิดไม่เกิน 3 ไฟล์)")
+              same_host = [k for k in kids if urllib.parse.urlsplit(k).netloc.endswith("postjung.com")]
+              ranked = sorted(same_host, key=lambda k: (0 if re.search(r"lotto|lottery|หวย", k, re.I) else 1 if re.search(r"news|article|post", k, re.I) else 2, k))
+              for k in ranked[:3]:
+                  if not rp.can_fetch("ThaiLottoX-Research", k):
+                      print("  ข้าม (robots ไม่อนุญาต):", k)
+                      continue
+                  print("  เปิด:", k)
+                  body, err = fetch(k)
+                  time.sleep(DELAY)
+                  if body is None:
+                      print("    เปิดไม่ได้:", err)
+                      continue
+                  urls = locs(body)
+                  lot = [u for u in urls if "/lotto/" in u]
+                  print(f"    ยาว {len(body)} | ลิงก์ {len(urls)} | มี '/lotto/' {len(lot)} | มี <lastmod> {body.count('<lastmod>')} | มี <news:title> {body.count('news:title')}")
+                  for u in (lot or urls)[:8]:
+                      print("     -", u)
+
+              print("\n== 4) บทความที่เคยอ่านได้:", ARTICLE)
+              page, err = fetch(ARTICLE, 1_500_000)
+              if page is None:
+                  print("  เปิดไม่ได้:", err)
+              else:
+                  print(f"  ยาว {len(page)} | มี id=\"maincontent\": {'maincontent' in page} | มี '3 ตัวบน': {'3 ตัวบน' in page}")
+              return summary()
+
+
+          def summary(stop=False):
+              print("\n== สรุป")
+              print(f"  คำขอทั้งหมด {stats['requests']} | ใบรับรองตรวจไม่ผ่าน {stats['cert_errors']} ครั้ง | ข้อผิดพลาดอื่น {stats['other_errors']} ครั้ง")
+              if stats["cert_errors"]:
+                  print("  บน GitHub ก็เจอใบรับรองล้มเหมือนกัน -> ฝั่งเว็บ Postjung ไม่เสถียรเรื่องใบรับรอง ไม่ใช่เครื่องของผู้ใช้")
+              elif not stop and stats["requests"]:
+                  print("  บน GitHub ไม่เจอใบรับรองล้มเลยในรอบนี้ -> ปัญหาน่าจะจำกัดอยู่ที่เครื่องของผู้ใช้ (ยังไม่ยืนยันสาเหตุ)")
+
+
+          main()
+          PROBE_EOF
